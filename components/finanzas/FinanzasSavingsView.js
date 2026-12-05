@@ -1,5 +1,6 @@
-import { ChevronLeft, PiggyBank, Plus, Pencil, Trash2 } from 'lucide-react';
-import { useState } from 'react';
+import { ChevronLeft, PiggyBank, Plus, Pencil, Trash2, NotebookPen } from 'lucide-react';
+import { useId, useRef, useState } from 'react';
+import { FinanceAnnotations } from './FinanceAnnotations';
 
 export function FinanzasSavingsView({
   savingsItems,
@@ -10,12 +11,34 @@ export function FinanzasSavingsView({
   onAddSavingsItem,
   onUpdateSavingsItem,
   onDeleteSavingsItem,
+  onSaveCategoryNote,
+  annotation,
+  onSaveAnnotation,
   formatCLP,
 }) {
   const [showAddForm, setShowAddForm] = useState(false);
   const [editingId, setEditingId] = useState(null);
   const [nameInput, setNameInput] = useState('');
   const [amountInput, setAmountInput] = useState('');
+  const noteDialog = useRef(null);
+  const noteTitleId = useId();
+  const [noteTarget, setNoteTarget] = useState(null);
+  const [noteDraft, setNoteDraft] = useState('');
+
+  const openNote = (item, isCategory) => {
+    setNoteDraft(item.savingsNote ?? '');
+    setNoteTarget({ id: item.id, name: item.name, isCategory });
+    noteDialog.current.showModal();
+  };
+
+  const saveNote = (event) => {
+    event.preventDefault();
+    if (!noteTarget) return;
+    const { id, isCategory } = noteTarget;
+    if (isCategory) onSaveCategoryNote(id, noteDraft);
+    else onUpdateSavingsItem(id, { savingsNote: noteDraft });
+    noteDialog.current.close();
+  };
 
   const handleSave = () => {
     if (nameInput.trim() && amountInput) {
@@ -54,7 +77,7 @@ export function FinanzasSavingsView({
         borderBottom: '1px solid var(--border-color)',
         position: 'sticky', top: 0, backgroundColor: 'var(--bg-color)', zIndex: 10,
       }}>
-        <button onClick={onBack} style={{ background: 'none', border: 'none', cursor: 'pointer', display: 'flex', alignItems: 'center', color: 'var(--text-main)', padding: '8px', marginLeft: '-8px' }}>
+        <button onClick={onBack} aria-label="Volver a Finanzas" style={{ background: 'none', border: 'none', cursor: 'pointer', display: 'flex', alignItems: 'center', color: 'var(--text-main)', padding: '8px', marginLeft: '-8px' }}>
           <ChevronLeft size={24} />
         </button>
         <h1 style={{ fontSize: '20px', fontWeight: '600', color: 'var(--text-main)', margin: '0 0 0 8px' }}>Ahorros</h1>
@@ -128,6 +151,7 @@ export function FinanzasSavingsView({
           {/* Direct Savings Items */}
           {savingsItems.map(item => (
             <div key={item.id} style={itemCardStyle}>
+              <SavingsNoteButton item={item} onClick={() => openNote(item, false)} />
               <div style={{ flex: 1 }}>
                 <p style={{ fontSize: '15px', fontWeight: '600', color: 'var(--text-main)', margin: 0 }}>{item.name}</p>
                 <p style={{ fontSize: '13px', color: 'var(--text-muted)', margin: '2px 0 0' }}>Estático / Directo</p>
@@ -145,9 +169,9 @@ export function FinanzasSavingsView({
           {/* Savings from Finance Categories */}
           {savingCategories.map(cat => {
             const total = getCategoryTotal(cat.id);
-            if (total === 0) return null;
             return (
               <div key={cat.id} style={{ ...itemCardStyle, borderLeft: '4px solid #4ade80' }}>
+                <SavingsNoteButton item={cat} onClick={() => openNote(cat, true)} />
                 <div style={{ flex: 1 }}>
                   <p style={{ fontSize: '15px', fontWeight: '600', color: 'var(--text-main)', margin: 0 }}>{cat.name}</p>
                   <p style={{ fontSize: '11px', color: '#22c55e', fontWeight: '700', margin: '2px 0 0', textTransform: 'uppercase' }}>Desde Finanzas</p>
@@ -167,7 +191,36 @@ export function FinanzasSavingsView({
           )}
         </div>
       </div>
+      <FinanceAnnotations value={annotation} onChange={onSaveAnnotation} />
+      <dialog ref={noteDialog} aria-labelledby={noteTitleId} onClose={() => setNoteTarget(null)}
+        style={{
+          margin: 'auto', width: 'calc(100% - 3rem)', maxWidth: '400px', padding: '1.25rem',
+          border: '1px solid var(--border-color)', borderRadius: '16px', backgroundColor: 'var(--card-bg)',
+          color: 'var(--text-main)', boxShadow: '0 12px 40px rgba(0,0,0,0.15)'
+        }}>
+        <form onSubmit={saveNote}>
+          <h2 id={noteTitleId} style={{ fontSize: '16px', marginBottom: '12px' }}>
+            {noteTarget ? `Notas de ${noteTarget.name}` : 'Notas'}
+          </h2>
+          <textarea aria-label="Nota del ahorro" rows={4} value={noteDraft}
+            onChange={event => setNoteDraft(event.target.value)}
+            style={{ ...inputStyle, fontFamily: 'inherit', resize: 'vertical', outline: 'revert' }} />
+          <div style={{ display: 'flex', gap: '8px', justifyContent: 'flex-end', marginTop: '12px' }}>
+            <button type="button" onClick={() => noteDialog.current.close()} style={btnSecondary}>Cancelar</button>
+            <button type="submit" style={btnPrimary}>Guardar</button>
+          </div>
+        </form>
+      </dialog>
     </div>
+  );
+}
+
+function SavingsNoteButton({ item, onClick }) {
+  return (
+    <button type="button" aria-label={`Editar notas de ${item.name}`} onClick={onClick}
+      style={{ ...iconBtnStyle, marginRight: '6px', color: item.savingsNote?.trim() ? '#2563eb' : 'var(--text-muted)' }}>
+      <NotebookPen size={16} aria-hidden="true" />
+    </button>
   );
 }
 

@@ -1,5 +1,5 @@
 "use client"
-import { useState, useEffect, useCallback } from 'react';
+import { useState } from 'react';
 import { useRouter } from 'next/navigation';
 import { ArrowLeft } from 'lucide-react';
 import { AgenteChatView } from '@/components/agente/AgenteChatView';
@@ -15,41 +15,27 @@ export default function AgenteIAPage() {
     { role: 'assistant', content: '¿Qué anotamos hoy? Puedo guardar tus pendientes o gastos rápidamente.' }
   ]);
   const [isTyping, setIsTyping] = useState(false);
-  const [dataContext, setDataContext] = useState({
-    agendaItems: [],
-    categories: [],
-    subcategories: []
-  });
-
-  useEffect(() => {
-    const agenda = readAgendaData();
-    const finanzas = readFinanzasData();
-    setDataContext({
-      agendaItems: agenda.agendaItems,
-      categories: finanzas.categories,
-      subcategories: finanzas.subcategories
-    });
-  }, []);
-
-  const handleSendMessage = useCallback((text) => {
-    const newMessages = [...messages, { role: 'user', content: text }];
-    setMessages(newMessages);
+  const handleSendMessage = (message) => {
+    if (isTyping) return;
+    setMessages(prev => [...prev, { role: 'user', content: message }]);
     setIsTyping(true);
 
     setTimeout(() => {
-      const result = parseUserIntent(text, dataContext);
-      if (result.intent === 'ADD_ITEM' && result.item) {
-        writeAgendaItem(result.item);
-        setDataContext(prev => ({ ...prev, agendaItems: [...prev.agendaItems, result.item] }));
-        window.dispatchEvent(new CustomEvent('localStorageUpdate'));
-      } else if (result.intent === 'ADD_EXPENSE' && result.item) {
-        writeFinanzasEntry(result.item);
-        window.dispatchEvent(new CustomEvent('localStorageUpdate'));
+      let reply;
+      try {
+        const { agendaItems } = readAgendaData();
+        const { categories, subcategories } = readFinanzasData();
+        const result = parseUserIntent(message, { agendaItems, categories, subcategories });
+        if (result.intent === 'ADD_ITEM' && result.item) writeAgendaItem(result.item);
+        if (result.intent === 'ADD_EXPENSE' && result.item) writeFinanzasEntry(result.item);
+        reply = result.reply;
+      } catch {
+        reply = 'No pude acceder a los datos locales del navegador. Puedes volver a intentarlo.';
       }
-      setMessages(prev => [...prev, { role: 'assistant', content: result.reply }]);
+      setMessages(prev => [...prev, { role: 'assistant', content: reply }]);
       setIsTyping(false);
     }, 600);
-  }, [messages, dataContext]);
+  };
 
   return (
     <div style={{ backgroundColor: 'var(--bg-color)', minHeight: '100vh' }}>

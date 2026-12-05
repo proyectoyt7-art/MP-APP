@@ -231,14 +231,15 @@ function buildAddExpenseResponse(text, categories, subcategories) {
     return { intent: 'ADD_EXPENSE', reply: `No reconocí la categoría para los $${amount.toLocaleString('es-CL')}. ¿En cuál lo anoto?` };
   }
 
-  const today = new Date().toISOString().split('T')[0];
+  const now = new Date();
+  const today = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}-${String(now.getDate()).padStart(2, '0')}`;
   const entry = {
     id: `e_${Date.now()}`,
     categoryId: match.cat.id,
     subcategoryId: match.sub ? match.sub.id : null,
     amount,
     date: today,
-    createdAt: new Date().toISOString(),
+    createdAt: now.toISOString(),
   };
 
   const name = match.sub ? match.sub.name : match.cat.name;

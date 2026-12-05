@@ -5,19 +5,13 @@ import { ChevronLeft, ChevronRight, Check, Clock, MapPin } from 'lucide-react';
 const MONTH_NAMES = ['Enero','Febrero','Marzo','Abril','Mayo','Junio','Julio','Agosto','Septiembre','Octubre','Noviembre','Diciembre'];
 const DAY_NAMES = ['Dom','Lun','Mar','Mié','Jue','Vie','Sáb'];
 
-const ITEM_TYPE_ICONS = { task: '✓', appointment: '🩺', meeting: '👥', reminder: '🔔' };
 
 function formatDate(y, m, d) {
   return `${y}-${String(m + 1).padStart(2, '0')}-${String(d).padStart(2, '0')}`;
 }
 
-function getPriorityDot(priority) {
-  if (priority === 'urgent') return '#ef4444';
-  if (priority === 'normal') return '#f59e0b';
-  return '#22c55e';
-}
-
-export function AgendaCalendarView({ items, onToggleItem, onBack }) {
+export function AgendaCalendarView({ items, itemTypes, onToggleItem, onBack }) {
+  const typesById = new Map(itemTypes.map(type => [type.id, type]));
   const now = new Date();
   const [year, setYear] = useState(now.getFullYear());
   const [month, setMonth] = useState(now.getMonth());
@@ -42,8 +36,7 @@ export function AgendaCalendarView({ items, onToggleItem, onBack }) {
     return items.filter(i => i.dueDate === dateStr);
   };
 
-  const selectedDateStr = formatDate(year, month, selectedDay);
-  const selectedItems = items.filter(i => i.dueDate === selectedDateStr);
+  const selectedItems = getItemsForDate(selectedDay);
   const isToday = (d) => d === now.getDate() && month === now.getMonth() && year === now.getFullYear();
 
   // Build calendar grid
@@ -93,12 +86,17 @@ export function AgendaCalendarView({ items, onToggleItem, onBack }) {
             if (!d) return <div key={`empty-${idx}`} />;
             const dayItems = getItemsForDate(d);
             const hasItems = dayItems.length > 0;
+            const hasPending = dayItems.some(item => !item.isCompleted);
+            const dayStatus = hasItems ? (hasPending ? 'actividades pendientes' : 'actividades completadas') : 'sin actividades';
             const isSelected = d === selectedDay;
             const today = isToday(d);
 
             return (
               <button
                 key={d}
+                type="button"
+                aria-label={`${d} de ${MONTH_NAMES[month]}: ${dayStatus}`}
+                aria-pressed={isSelected}
                 onClick={() => setSelectedDay(d)}
                 style={{
                   position: 'relative',
@@ -115,14 +113,11 @@ export function AgendaCalendarView({ items, onToggleItem, onBack }) {
               >
                 {d}
                 {hasItems && (
-                  <div style={{ display: 'flex', gap: '2px' }}>
-                    {dayItems.slice(0, 3).map((item, i) => (
-                      <div key={i} style={{
-                        width: '4px', height: '4px', borderRadius: '50%',
-                        backgroundColor: isSelected ? 'rgba(255,255,255,0.8)' : getPriorityDot(item.priority),
-                      }} />
-                    ))}
-                  </div>
+                  <span aria-hidden="true" style={{
+                    width: '6px', height: '6px', borderRadius: '50%',
+                    backgroundColor: hasPending ? '#facc15' : '#94a3b8',
+                    boxShadow: isSelected ? '0 0 0 1px #fff' : 'none'
+                  }} />
                 )}
               </button>
             );
@@ -173,7 +168,7 @@ export function AgendaCalendarView({ items, onToggleItem, onBack }) {
                 </button>
                 <div style={{ flex: 1 }}>
                   <p style={{ fontSize: '14px', fontWeight: '600', color: 'var(--text-main)', margin: 0, textDecoration: item.isCompleted ? 'line-through' : 'none' }}>
-                    {ITEM_TYPE_ICONS[item.itemType] || '✓'} {item.title}
+                    {typesById.get(item.itemType || 'task')?.emoji || '✓'} {item.title}
                   </p>
                   <div style={{ display: 'flex', gap: '12px', marginTop: '4px', flexWrap: 'wrap' }}>
                     {item.dueTime && (

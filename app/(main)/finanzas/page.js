@@ -4,41 +4,17 @@ import { FinanzasMainView } from '@/components/finanzas/FinanzasMainView';
 import { FinanzasConfigView } from '@/components/finanzas/FinanzasConfigView';
 import { FinanzasSavingsView } from '@/components/finanzas/FinanzasSavingsView';
 import { FinanzasHistoryView } from '@/components/finanzas/FinanzasHistoryView';
+import { FinanzasMovementsView } from '@/components/finanzas/FinanzasMovementsView';
 import { FinanzasAddExpenseModal } from '@/components/finanzas/FinanzasAddExpenseModal';
 import { getStorageKey } from '@/lib/storage';
 
 
 // ─── Mock seed data ───────────────────────────────────────────
-const SEED_CATEGORIES = [
-  { id: 'cat_1', name: 'Vivienda', budget: 100000, icon: '🏠', sortOrder: 0, effectType: 'expense' },
-  { id: 'cat_2', name: 'Gastos básicos', budget: 100000, icon: '💡', sortOrder: 1, effectType: 'expense' },
-  { id: 'cat_3', name: 'Comidas', budget: 100000, icon: '🍽️', sortOrder: 2, effectType: 'expense' },
-  { id: 'cat_4', name: 'Transporte', budget: 100000, icon: '🚗', sortOrder: 3, effectType: 'expense' },
-  { id: 'cat_5', name: 'Hobbies', budget: 100000, icon: '🎨', sortOrder: 4, effectType: 'expense' },
-  { id: 'cat_6', name: 'Gastos personales', budget: 100000, icon: '👤', sortOrder: 5, effectType: 'expense' },
-];
+import { readFinanceAnnotation, readFinanzasData, saveFinanzasData, withMovementNames } from '@/lib/agentHelpers';
+import { activeFinancePayments, calculateFinanceMonth, financeDateKey, financeMonthKey, initializeFinancePayments, toggleFinancePayment, usesFixedAmount } from '@/lib/financePayments';
 
-const SEED_SUBCATEGORIES = [
-  { id: 'sub_1', categoryId: 'cat_1', name: 'Arriendo', sortOrder: 0 },
-  { id: 'sub_2', categoryId: 'cat_2', name: 'Luz', sortOrder: 0 },
-  { id: 'sub_3', categoryId: 'cat_2', name: 'Agua', sortOrder: 1 },
-  { id: 'sub_4', categoryId: 'cat_2', name: 'Gas', sortOrder: 2 },
-  { id: 'sub_5', categoryId: 'cat_3', name: 'Mercaderías', sortOrder: 0 },
-  { id: 'sub_6', categoryId: 'cat_3', name: 'Frutas y verduras', sortOrder: 1 },
-  { id: 'sub_7', categoryId: 'cat_4', name: 'Locomoción', sortOrder: 0 },
-  { id: 'sub_8', categoryId: 'cat_5', name: 'Hobby', sortOrder: 0 },
-  { id: 'sub_9', categoryId: 'cat_6', name: 'Personal', sortOrder: 0 },
-];
-
-const SEED_ENTRIES = []; // Start fresh for new profiles
-
-// ─── Helpers ──────────────────────────────────────────────────
 function getNow() {
   return new Date();
-}
-
-function getMonthKey(m, y) {
-  return `${y}-${String(m + 1).padStart(2, '0')}`;
 }
 
 function formatCLP(amount) {
@@ -48,8 +24,10 @@ function formatCLP(amount) {
 // ─── Page Component ───────────────────────────────────────────
 export default function FinanzasPage() {
   const [isLoaded, setIsLoaded] = useState(false);
-  const [currentView, setCurrentView] = useState('main'); // main | config | savings | history
-  const [currentYear, setCurrentYear] = useState(getNow().getFullYear());
+  const [loadError, setLoadError] = useState(false);
+  const [saveError, setSaveError] = useState(false);
+  const [currentView, setCurrentView] = useState('main');
+  const currentYear = getNow().getFullYear();
 
   const [categories, setCategories] = useState([]);
   const [subcategories, setSubcategories] = useState([]);
@@ -58,8 +36,10 @@ export default function FinanzasPage() {
   const [savingsItems, setSavingsItems] = useState([]);
   const [monthlyNotes, setMonthlyNotes] = useState([]); // Historial observations
   const [monthlyAnotaciones, setMonthlyAnotaciones] = useState([]); // Main screen notes
+  const [financeAnnotation, setFinanceAnnotation] = useState('');
+  const [savingsAnnotation, setSavingsAnnotation] = useState('');
   const [monthlyAdjustments, setMonthlyAdjustments] = useState([]); // Surplus overrides
-  const [fixedPayments, setFixedPayments] = useState([]); // [{ subId, month, year }]
+  const [paymentTracking, setPaymentTracking] = useState(null);
   const [expandedCategories, setExpandedCategories] = useState({}); // { catId: true/false }
 
   // Modal state
@@ -67,151 +47,93 @@ export default function FinanzasPage() {
 
   // ─── Persistence ────────────────────────────────────────────
   useEffect(() => {
-    const saved = localStorage.getItem(getStorageKey('finanzas_data'));
-    if (saved) {
-      const data = JSON.parse(saved);
-      setCategories(data.categories || []);
-      setSubcategories(data.subcategories || []);
-      setEntries(data.entries || []);
-      setIncomeSources(data.incomeSources || []);
-      setSavingsItems(data.savingsItems || []);
-      setMonthlyNotes(data.monthlyNotes || []);
-      setMonthlyAnotaciones(data.monthlyAnotaciones || []);
-      setMonthlyAdjustments(data.monthlyAdjustments || []);
-      setFixedPayments(data.fixedPayments || []);
-    } else {
-      setCategories(SEED_CATEGORIES);
-      setSubcategories(SEED_SUBCATEGORIES);
-      setEntries(SEED_ENTRIES);
-      setIncomeSources([
-        { id: 'inc_1', name: 'Sueldo', amount: 1000000 },
-      ]);
-      setSavingsItems([
-        { id: 'sav_1', name: 'Ahorro emergencia', amount: 200000 },
-      ]);
-      setMonthlyNotes([]);
-      setMonthlyAnotaciones([]);
-      setMonthlyAdjustments([]);
-      setFixedPayments([]);
+    try {
+      const data = readFinanzasData();
+      setCategories(data.categories);
+      setSubcategories(data.subcategories);
+      setEntries(data.entries);
+      setIncomeSources(data.incomeSources);
+      setSavingsItems(data.savingsItems);
+      setMonthlyNotes(data.monthlyNotes);
+      setMonthlyAnotaciones(data.monthlyAnotaciones);
+      setFinanceAnnotation(readFinanceAnnotation(data));
+      setSavingsAnnotation(data.savingsAnnotation ?? '');
+      setMonthlyAdjustments(data.monthlyAdjustments);
+      setPaymentTracking(initializeFinancePayments(data, financeDateKey(getNow()).slice(0, 7)));
+      const savedUI = localStorage.getItem(getStorageKey('finanzas_ui_state'));
+      if (savedUI) setExpandedCategories(JSON.parse(savedUI).expandedCategories || {});
+      setIsLoaded(true);
+    } catch {
+      setLoadError(true);
     }
-    
-    // Load UI state
-    const savedUI = localStorage.getItem(getStorageKey('finanzas_ui_state'));
-    if (savedUI) {
-      const uiData = JSON.parse(savedUI);
-      setExpandedCategories(uiData.expandedCategories || {});
-    }
-
-    setIsLoaded(true);
   }, []);
 
   useEffect(() => {
-    if (isLoaded) {
-      localStorage.setItem(getStorageKey('finanzas_ui_state'), JSON.stringify({ expandedCategories }));
+    if (!isLoaded) return;
+    try {
+      saveFinanzasData({ categories, subcategories, entries, incomeSources, savingsItems, monthlyNotes, financeAnnotation, savingsAnnotation, monthlyAdjustments, paymentTracking });
+    } catch {
+      setSaveError(true);
+      return;
     }
-  }, [expandedCategories, isLoaded]);
+    setSaveError(false);
+  }, [isLoaded, categories, subcategories, entries, incomeSources, savingsItems, monthlyNotes, financeAnnotation, savingsAnnotation, monthlyAdjustments, paymentTracking]);
 
   useEffect(() => {
-    if (isLoaded) {
-      localStorage.setItem(getStorageKey('finanzas_data'), JSON.stringify({ 
-        categories, subcategories, entries, incomeSources, savingsItems, 
-        monthlyNotes, monthlyAnotaciones, monthlyAdjustments, fixedPayments
-      }));
-    }
-  }, [categories, subcategories, entries, incomeSources, savingsItems, monthlyNotes, monthlyAnotaciones, monthlyAdjustments, fixedPayments, isLoaded]);
+    if (isLoaded) localStorage.setItem(getStorageKey('finanzas_ui_state'), JSON.stringify({ expandedCategories }));
+  }, [expandedCategories, isLoaded]);
 
-  // ─── Computed values ────────────────────────────────────────
   const now = getNow();
   const monthIdxNow = now.getMonth();
   const yearNow = now.getFullYear();
-  const monthKeyNow = getMonthKey(monthIdxNow, yearNow);
+  const monthKeyNow = financeMonthKey(monthIdxNow, yearNow);
 
-  const calculateMonthStats = useCallback((monthIdx, year) => {
-    const key = getMonthKey(monthIdx, year);
-    const mEntries = entries.filter(e => e.date.startsWith(key));
-    
-    const spent = categories.reduce((sum, cat) => {
-      // Normal category calculation
-      let catTotal = 0;
-      const catSubs = subcategories.filter(s => s.categoryId === cat.id);
+  const addEntry = (categoryId, subcategoryId, amount, note = '') => {
+    const recordedAt = getNow();
+    const date = financeDateKey(recordedAt);
+    const entry = withMovementNames(
+      { id: crypto.randomUUID(), categoryId, subcategoryId, amount: Math.round(amount), note, date, createdAt: recordedAt.toISOString() },
+      categories,
+      subcategories
+    );
+    setEntries(prev => [...prev, entry]);
+  };
 
-      if (cat.effectType === 'fixed_expense') {
-        // Only sum marked as paid
-        catTotal = catSubs.reduce((sSum, sub) => {
-          const isPaid = fixedPayments.some(p => p.subId === sub.id && p.month === monthIdx && p.year === year);
-          return sSum + (isPaid ? (sub.monthlyAmount || 0) : 0);
-        }, 0);
-      } else {
-        catTotal = catSubs.reduce((sSum, sub) => {
-          return sSum + mEntries.filter(e => e.subcategoryId === sub.id).reduce((eSum, e) => eSum + e.amount, 0);
-        }, 0);
-      }
-      
-      if (cat.effectType === 'credit') return sum - catTotal;
-      if (cat.effectType === 'saving') return sum;
-      return sum + catTotal;
-    }, 0);
-
-    const baseIncomes = incomeSources.reduce((sum, i) => sum + i.amount, 0);
-    
-    // Check if there is ANY real information in this month
-    const hasInfo = mEntries.length > 0 || 
-                    fixedPayments.some(p => p.month === monthIdx && p.year === year) ||
-                    monthlyNotes.some(n => n.month === monthIdx && n.year === year) ||
-                    monthlyAnotaciones.some(n => n.month === monthIdx && n.year === year);
-
-    const categoryBreakdown = categories.map(cat => {
-      const catSubs = subcategories.filter(s => s.categoryId === cat.id);
-      let catTotal = 0;
-      if (cat.effectType === 'fixed_expense') {
-        catTotal = catSubs.reduce((sSum, sub) => {
-          const isPaid = fixedPayments.some(p => p.subId === sub.id && p.month === monthIdx && p.year === year);
-          return sSum + (isPaid ? (sub.monthlyAmount || 0) : 0);
-        }, 0);
-      } else {
-        catTotal = catSubs.reduce((sSum, sub) => {
-          return sSum + mEntries.filter(e => e.subcategoryId === sub.id).reduce((eSum, e) => eSum + e.amount, 0);
-        }, 0);
-      }
-      return { id: cat.id, name: cat.name, amount: catTotal, effectType: cat.effectType };
-    });
-
-    return { spent, baseIncomes, hasInfo, categoryBreakdown };
-  }, [entries, categories, subcategories, incomeSources, fixedPayments, monthlyNotes, monthlyAnotaciones]);
-
-  // Chain Calculation for surpluses with overrides
   const historyData = useMemo(() => {
     const data = [];
-    let carryover = 0;
-    for (let i = 0; i < 12; i++) {
-       const stats = calculateMonthStats(i, currentYear);
-       
-       // Improved Surplus Logic:
-       // Carryover is 0 if this is the first month we have info for,
-       // unless it was manually adjusted.
-       const budget = stats.baseIncomes + carryover;
-       const calculatedSurplus = budget - stats.spent;
-       
-       // Priority: Manual Adjustment
-       const adj = monthlyAdjustments.find(a => a.month === i && a.year === currentYear);
-       const finalSurplus = adj ? adj.amount : (stats.hasInfo ? calculatedSurplus : 0);
+    const firstYear = Math.min(currentYear, ...[
+      ...entries.map(entry => Number(entry.date.slice(0, 4))),
+      ...monthlyAdjustments.map(adjustment => adjustment.year),
+      ...monthlyNotes.map(note => note.year),
+      ...monthlyAnotaciones.map(note => note.year),
+      ...(paymentTracking?.events ?? []).map(event => Number(event.monthKey.slice(0, 4)))
+    ].filter(year => Number.isInteger(year) && year > 0));
 
-       data.push({
-         budget,
-         spent: stats.spent,
-         surplus: finalSurplus,
-         calculatedSurplus,
-         isAdjusted: !!adj,
-         carryoverPrev: carryover,
-         hasInfo: stats.hasInfo,
-         categoryBreakdown: stats.categoryBreakdown
-       });
-       
-       // Carry over only if there was info or an adjustment
-       carryover = (stats.hasInfo || adj) ? finalSurplus : 0;
+    let carryover = 0;
+    for (let year = firstYear; year <= currentYear; year++) {
+      for (let month = 0; month < 12; month++) {
+        const key = financeMonthKey(month, year);
+        const stats = calculateFinanceMonth({ entries, categories, subcategories, paymentTracking, monthlyNotes, monthlyAnotaciones }, month, year);
+        const adjustment = monthlyAdjustments.find(item => item.month === month && item.year === year);
+        const budget = stats.baseIncomes + carryover;
+        const calculatedSurplus = budget - stats.spent;
+        const hasInfo = stats.hasInfo || Boolean(adjustment) || (key >= paymentTracking?.startMonth && carryover !== 0 && key <= monthKeyNow);
+        const surplus = adjustment ? adjustment.amount : (hasInfo ? calculatedSurplus : 0);
+
+        if (year === currentYear) data.push({
+          budget, spent: stats.spent, surplus, calculatedSurplus,
+          isAdjusted: Boolean(adjustment),
+          carryoverPrev: carryover,
+          hasInfo,
+          categoryBreakdown: stats.categoryBreakdown
+        });
+        carryover = surplus;
+      }
     }
     return data;
-  }, [calculateMonthStats, currentYear, monthlyAdjustments]);
+  }, [entries, categories, subcategories, paymentTracking, monthlyNotes, monthlyAnotaciones, monthlyAdjustments, currentYear, monthKeyNow]);
+
+  const activePayments = useMemo(() => activeFinancePayments(paymentTracking?.events ?? [], monthKeyNow), [paymentTracking, monthKeyNow]);
 
   // Current month derived values
   const currentMonthData = historyData[monthIdxNow];
@@ -224,20 +146,20 @@ export default function FinanzasPage() {
     [entries, monthKeyNow]
   );
 
-  const getSubcategoryTotal = useCallback((subId, cat) => {
-    if (cat?.effectType === 'fixed_expense') {
-      const isPaid = fixedPayments.some(p => p.subId === subId && p.month === monthIdxNow && p.year === yearNow);
-      const sub = subcategories.find(s => s.id === subId);
-      return isPaid ? (sub?.monthlyAmount || 0) : 0;
+  const getSubcategoryTotal = useCallback((subId) => {
+    const subcategory = subcategories.find(item => item.id === subId);
+    const payment = activePayments.get(`fixed:${subId}`);
+    if (payment) return payment.amount;
+    if (usesFixedAmount(subcategory, monthKeyNow, paymentTracking)) {
+      return 0;
     }
-    return currentMonthEntries.filter(e => e.subcategoryId === subId).reduce((sum, e) => sum + e.amount, 0);
-  }, [currentMonthEntries, fixedPayments, subcategories, monthIdxNow, yearNow]);
+    return currentMonthEntries.filter(entry => entry.subcategoryId === subId).reduce((sum, entry) => sum + entry.amount, 0);
+  }, [currentMonthEntries, activePayments, subcategories, monthKeyNow, paymentTracking]);
 
-  const getCategoryTotal = useCallback((catId) => {
-    const cat = categories.find(c => c.id === catId);
-    const subs = subcategories.filter(s => s.categoryId === catId);
-    return subs.reduce((sum, s) => sum + getSubcategoryTotal(s.id, cat), 0);
-  }, [subcategories, getSubcategoryTotal, categories]);
+  const getCategoryTotal = useCallback((catId) =>
+    currentMonthData?.categoryBreakdown.find(item => item.id === catId)?.amount ?? 0,
+    [currentMonthData]
+  );
 
   const getCategoryPercentage = useCallback((catId) => {
     const cat = categories.find(c => c.id === catId);
@@ -253,34 +175,32 @@ export default function FinanzasPage() {
     return directSavings + categorySavings;
   }, [savingsItems, categories, getCategoryTotal]);
 
-  const incomeSourcesWithSurplus = useMemo(() => {
-    const base = [...incomeSources];
-    if (currentMonthData && currentMonthData.carryoverPrev !== 0) {
-      base.push({ id: 'dynamic_surplus', name: 'Excedente mes ant.', amount: currentMonthData.carryoverPrev });
-    }
-    return base;
-  }, [incomeSources, currentMonthData]);
-
-  // ─── Handlers ───────────────────────────────────────────────
-  const toggleFixedPayment = useCallback((subId) => {
-    setFixedPayments(prev => {
-      const idx = prev.findIndex(p => p.subId === subId && p.month === monthIdxNow && p.year === yearNow);
-      if (idx !== -1) return prev.filter((_, i) => i !== idx);
-      return [...prev, { subId, month: monthIdxNow, year: yearNow }];
-    });
-  }, [monthIdxNow, yearNow]);
-
-  const saveAnotacion = (note) => {
-    setMonthlyAnotaciones(prev => {
-      const existing = prev.findIndex(a => a.month === monthIdxNow && a.year === yearNow);
-      if (existing !== -1) {
-        const next = [...prev];
-        next[existing] = { ...next[existing], note };
-        return next;
-      }
-      return [...prev, { month: monthIdxNow, year: yearNow, note }];
-    });
+  const onTogglePayment = (details) => {
+    const date = getNow();
+    const id = crypto.randomUUID();
+    setPaymentTracking(previous => ({
+      ...previous,
+      events: toggleFinancePayment(previous.events, details, date, id)
+    }));
   };
+
+  const toggleFixedPayment = (category, subcategory) => onTogglePayment({
+    kind: 'fixed',
+    sourceId: subcategory.id,
+    amount: Number(subcategory.monthlyAmount),
+    categoryId: category.id,
+    categoryName: category.name,
+    subcategoryName: subcategory.name,
+    effectType: category.effectType
+  });
+
+  const toggleIncome = (source) => onTogglePayment({
+    kind: 'income',
+    sourceId: source.id,
+    amount: Number(source.amount),
+    categoryName: 'Ingresos del mes',
+    subcategoryName: source.name
+  });
 
   const saveAdjustment = (month, year, amount) => {
     setMonthlyAdjustments(prev => {
@@ -294,20 +214,6 @@ export default function FinanzasPage() {
       return amount === null ? prev : [...prev, { month, year, amount }];
     });
   };
-
-  const addEntry = useCallback((categoryId, subcategoryId, amount, note = '') => {
-    const dateStr = `${yearNow}-${String(monthIdxNow + 1).padStart(2, '0')}-${String(now.getDate()).padStart(2, '0')}`;
-    const newEntry = {
-      id: `e_${Date.now()}`,
-      categoryId,
-      subcategoryId,
-      amount: Math.round(amount),
-      note,
-      date: dateStr,
-      createdAt: now.toISOString(),
-    };
-    setEntries(prev => [...prev, newEntry]);
-  }, [monthIdxNow, yearNow, now]);
 
   const addCategory = useCallback((name, budget, icon = '📁', effectType = 'expense') => {
     const maxSort = categories.length > 0 ? Math.max(...categories.map(c => c.sortOrder)) + 1 : 0;
@@ -323,13 +229,22 @@ export default function FinanzasPage() {
     });
   });
 
-  const addSubcategory = (categoryId, name, monthlyAmount = 0) => 
-    setSubcategories(prev => [...prev, { id: `sub_${Date.now()}`, categoryId, name, sortOrder: prev.length, monthlyAmount }]);
-  const updateSubcategory = (id, upd) => setSubcategories(prev => prev.map(s => s.id === id ? { ...s, ...upd } : s));
+  const addSubcategory = (categoryId, name, monthlyAmount = 0) =>
+    setSubcategories(prev => [...prev, {
+      id: `sub_${Date.now()}`, categoryId, name, sortOrder: prev.length, monthlyAmount,
+      fixedFromMonth: monthlyAmount > 0 ? monthKeyNow : null
+    }]);
+  const updateSubcategory = (id, changes) => setSubcategories(previous => previous.map(subcategory => {
+    if (subcategory.id !== id) return subcategory;
+    const updated = { ...subcategory, ...changes };
+    if (!(subcategory.monthlyAmount > 0) && updated.monthlyAmount > 0) updated.fixedFromMonth = monthKeyNow;
+    return updated;
+  }));
   const deleteSubcategory = (id) => setSubcategories(prev => prev.filter(s => s.id !== id));
   const reorderSubcategories = (catId, order) => setSubcategories(prev => prev.map(s => s.categoryId === catId ? { ...s, sortOrder: order.indexOf(s.id) } : s));
 
-  const addIncomeSource = (name, amount) => setIncomeSources(prev => [...prev, { id: `inc_${Date.now()}`, name, amount }]);
+  const addIncomeSource = (name, amount, information) =>
+    setIncomeSources(prev => [...prev, { id: `inc_${Date.now()}`, name, amount, information }]);
   const updateIncomeSource = (id, upd) => setIncomeSources(prev => prev.map(i => i.id === id ? { ...i, ...upd } : i));
   const deleteIncomeSource = (id) => setIncomeSources(prev => prev.filter(i => i.id !== id));
 
@@ -374,29 +289,34 @@ export default function FinanzasPage() {
     [subcategories]
   );
 
+  if (loadError) return <p role="alert">No se pudieron abrir las finanzas guardadas en este navegador.</p>;
   if (!isLoaded) return <div style={{ backgroundColor: 'var(--bg-color)' }} />;
 
   return (
     <div style={{ backgroundColor: 'var(--bg-color)', minHeight: '100vh' }}>
+      {saveError && <p role="alert">No se pudieron guardar los últimos cambios de Finanzas en este navegador.</p>}
       {currentView === 'main' && (
         <FinanzasMainView
           categories={sortedCategories}
           getSortedSubcategories={getSortedSubcategories}
           getCategoryTotal={getCategoryTotal}
           getCategoryPercentage={getCategoryPercentage}
-          getSubcategoryTotal={(id) => getSubcategoryTotal(id, sortedCategories.find(c => c.id === subcategories.find(s => s.id === id)?.categoryId))}
+          getSubcategoryTotal={getSubcategoryTotal}
           totalBudget={totalBudget}
           totalSpent={totalSpent}
           totalPercentage={totalPercentage}
-          incomeSources={incomeSourcesWithSurplus}
-          activeAnotacion={monthlyAnotaciones.find(a => a.month === monthIdxNow && a.year === yearNow)?.note || ''}
-          fixedPayments={fixedPayments.filter(p => p.month === monthIdxNow && p.year === yearNow)}
+          incomeSources={incomeSources}
+          carryover={currentMonthData?.carryoverPrev ?? 0}
+          activePayments={activePayments}
+          onToggleIncome={toggleIncome}
+          annotation={financeAnnotation}
           onSettingsClick={goConfig}
           onSavingsClick={goSavings}
           onHistoryClick={goHistory}
+          onMovementsClick={() => setCurrentView('movements')}
           onSubcategoryClick={openExpenseModal}
           onToggleFixedPayment={toggleFixedPayment}
-          onSaveAnotacion={saveAnotacion}
+          onSaveAnnotation={setFinanceAnnotation}
           formatCLP={formatCLP}
           expandedCategories={expandedCategories}
           onToggleCategory={toggleCategoryExpansion}
@@ -432,6 +352,9 @@ export default function FinanzasPage() {
           onAddSavingsItem={addSavingsItem}
           onUpdateSavingsItem={updateSavingsItem}
           onDeleteSavingsItem={deleteSavingsItem}
+          onSaveCategoryNote={(id, savingsNote) => updateCategory(id, { savingsNote })}
+          annotation={savingsAnnotation}
+          onSaveAnnotation={setSavingsAnnotation}
           formatCLP={formatCLP}
         />
       )}
@@ -446,10 +369,20 @@ export default function FinanzasPage() {
           formatCLP={formatCLP}
         />
       )}
+      {currentView === 'movements' && (
+        <FinanzasMovementsView
+          entries={[...entries, ...paymentTracking.events]}
+          categories={categories}
+          subcategories={subcategories}
+          currentMonth={monthKeyNow}
+          formatCLP={formatCLP}
+          onBack={goMain}
+        />
+      )}
       {expenseModal.open && (
         <FinanzasAddExpenseModal
           subcategoryName={expenseModal.subcategoryName}
-          currentSubTotal={getSubcategoryTotal(expenseModal.subcategoryId, sortedCategories.find(c => c.id === expenseModal.categoryId))}
+          currentSubTotal={getSubcategoryTotal(expenseModal.subcategoryId)}
           onSubmit={handleExpenseSubmit}
           onClose={closeExpenseModal}
         />

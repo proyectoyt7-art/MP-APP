@@ -3,7 +3,8 @@
 import { useRef, useEffect, useState } from 'react';
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
-import { Book, Calendar, CheckSquare, DollarSign, Sparkles, Settings, Camera, User, Lock, LogOut, X, ChevronRight } from 'lucide-react';
+import { protectLocalPassword, readLocalSession, readLocalUsers } from '@/lib/localAccount';
+import { Calendar, DollarSign, Sparkles, Settings, Camera, User, Lock, LogOut, X, ChevronRight } from 'lucide-react';
 
 const frasesDiarias = [
   "Hoy es un buen día para avanzar con calma.",
@@ -41,16 +42,12 @@ export default function InicioPage() {
   const fileInputRef = useRef(null);
 
   useEffect(() => {
-    // Check session
-    const savedSession = localStorage.getItem('auth_session');
-    if (savedSession) {
-      const parsedSession = JSON.parse(savedSession);
-      setSession(parsedSession);
-      if (parsedSession.profileImage) {
-        setProfileImage(parsedSession.profileImage);
-      }
-    } else if (router) {
-      router.push('/login');
+    const activeSession = readLocalSession();
+    if (activeSession) {
+      setSession(activeSession);
+      setProfileImage(activeSession.profileImage || null);
+    } else {
+      router.replace('/login');
     }
 
     // Precarga del sonido
@@ -61,7 +58,7 @@ export default function InicioPage() {
 
   const handleLogout = () => {
     localStorage.removeItem('auth_session');
-    if (router) router.push('/login');
+    router.replace('/login');
   };
 
   const handleFileChange = (e) => {
@@ -231,15 +228,22 @@ export default function InicioPage() {
               <SettingsItem 
                 icon={<Lock size={18} />} 
                 title="Cambiar contraseña" 
-                onClick={() => {
-                  const newPass = window.prompt("Ingresa tu nueva contraseña:");
-                  if (newPass && newPass.length >= 4) {
-                    const users = JSON.parse(localStorage.getItem('auth_users') || '[]');
-                    const updatedUsers = users.map(u => u.id === session.userId ? { ...u, password: newPass } : u);
-                    localStorage.setItem('auth_users', JSON.stringify(updatedUsers));
-                    alert("Contraseña actualizada correctamente.");
-                  } else if (newPass) {
-                    alert("La contraseña debe tener al menos 4 caracteres.");
+                onClick={async () => {
+                  const newPass = window.prompt('Ingresa tu nueva contraseña:');
+                  if (!newPass) return;
+                  if (newPass.length < 4) {
+                    alert('La contraseña debe tener al menos 4 caracteres.');
+                    return;
+                  }
+                  try {
+                    const users = readLocalUsers();
+                    const current = users.find(user => user.id === session?.userId);
+                    if (!current) throw new Error('Cuenta local no encontrada');
+                    const updated = await protectLocalPassword(current, newPass);
+                    localStorage.setItem('auth_users', JSON.stringify(users.map(user => user.id === updated.id ? updated : user)));
+                    alert('Contraseña actualizada correctamente.');
+                  } catch {
+                    alert('No se pudo cambiar la contraseña local.');
                   }
                 }}
               />
@@ -284,12 +288,10 @@ export default function InicioPage() {
         </h2>
       </div>
 
-      {/* Navigation Grid */}
-      <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '1.25rem' }}>
-        <ActionCard href="/diario" icon={<Book size={32} strokeWidth={1.5} />} title="Diario" variant="diario" onAction={playTap} />
-        <ActionCard href="/rutina" icon={<CheckSquare size={32} strokeWidth={1.5} />} title="Rutina" variant="rutina" onAction={playTap} />
-        <ActionCard href="/agenda" icon={<Calendar size={32} strokeWidth={1.5} />} title="Agenda" variant="agenda" onAction={playTap} />
+      {/* Navigation Cards */}
+      <div style={{ display: 'grid', gridTemplateColumns: 'minmax(0, 1fr)', gap: '1.25rem', width: '100%', maxWidth: '640px', marginInline: 'auto' }}>
         <ActionCard href="/finanzas" icon={<DollarSign size={32} strokeWidth={1.5} />} title="Finanzas" variant="finanzas" onAction={playTap} />
+        <ActionCard href="/agenda" icon={<Calendar size={32} strokeWidth={1.5} />} title="Agenda" variant="agenda" onAction={playTap} />
       </div>
     </div>
   );

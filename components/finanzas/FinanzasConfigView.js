@@ -43,6 +43,7 @@ export function FinanzasConfigView({
   const [showIncomeForm, setShowIncomeForm] = useState(false);
   const [newIncName, setNewIncName] = useState('');
   const [newIncAmount, setNewIncAmount] = useState('');
+  const [newIncInformation, setNewIncInformation] = useState('');
   const [editingIncId, setEditingIncId] = useState(null);
 
   // Drag state
@@ -72,7 +73,7 @@ export function FinanzasConfigView({
     setEditCatName(cat.name);
     setEditCatBudget(String(cat.budget));
     setEditCatIcon(cat.icon);
-    setEditCatEffect(cat.effectType || 'expense');
+    setEditCatEffect(cat.effectType === 'fixed_expense' ? 'expense' : (cat.effectType || 'expense'));
   };
 
   const saveEditCat = () => {
@@ -95,18 +96,23 @@ export function FinanzasConfigView({
 
   // ─── Subcategory edit ─────────────────────────────────────
   const [editSubAmount, setEditSubAmount] = useState('');
+  const [editSubInformation, setEditSubInformation] = useState('');
 
   const startEditSub = (sub) => {
     setEditingSubId(sub.id);
     setEditSubName(sub.name);
     setEditSubAmount(String(sub.monthlyAmount || ''));
+    setEditSubInformation(sub.information ?? '');
   };
 
   const saveEditSub = () => {
+    const amount = Number(editSubAmount);
+    if (!Number.isSafeInteger(amount) || amount < 0) return;
     if (editSubName.trim()) {
       onUpdateSubcategory(editingSubId, { 
         name: editSubName.trim(),
-        monthlyAmount: parseInt(editSubAmount) || 0
+        monthlyAmount: amount,
+        information: editSubInformation.trim()
       });
     }
     setEditingSubId(null);
@@ -122,8 +128,10 @@ export function FinanzasConfigView({
   const [newSubAmount, setNewSubAmount] = useState('');
 
   const handleAddSub = (catId) => {
+    const amount = Number(newSubAmount);
+    if (!Number.isSafeInteger(amount) || amount < 0) return;
     if (newSubName.trim()) {
-      onAddSubcategory(catId, newSubName.trim(), parseInt(newSubAmount) || 0);
+      onAddSubcategory(catId, newSubName.trim(), amount);
       setNewSubName('');
       setNewSubAmount('');
       setAddingSubForCat(null);
@@ -145,13 +153,17 @@ export function FinanzasConfigView({
   // ─── Income Handlers ──────────────────────────────────────
   const handleSaveIncome = () => {
     if (newIncName.trim() && newIncAmount) {
+      const name = newIncName.trim();
+      const amount = parseInt(newIncAmount) || 0;
+      const information = newIncInformation.trim();
       if (editingIncId) {
-        onUpdateIncomeSource(editingIncId, { name: newIncName.trim(), amount: parseInt(newIncAmount) || 0 });
+        onUpdateIncomeSource(editingIncId, { name, amount, information });
       } else {
-        onAddIncomeSource(newIncName.trim(), parseInt(newIncAmount) || 0);
+        onAddIncomeSource(name, amount, information);
       }
       setNewIncName('');
       setNewIncAmount('');
+      setNewIncInformation('');
       setEditingIncId(null);
       setShowIncomeForm(false);
     }
@@ -182,7 +194,7 @@ export function FinanzasConfigView({
             <h2 style={{ fontSize: '20px', fontWeight: '700', color: 'var(--text-main)', margin: 0 }}>Gestionar Ingresos</h2>
           </div>
           <button
-            onClick={() => { setShowIncomeForm(true); setEditingIncId(null); setNewIncName(''); setNewIncAmount(''); }}
+            onClick={() => { setShowIncomeForm(true); setEditingIncId(null); setNewIncName(''); setNewIncAmount(''); setNewIncInformation(''); }}
             style={{ background: 'none', border: 'none', cursor: 'pointer', color: '#22c55e' }}
           >
             <PlusCircle size={28} />
@@ -193,6 +205,9 @@ export function FinanzasConfigView({
           <div style={{ backgroundColor: 'var(--card-bg)', padding: '1.25rem', borderRadius: '16px', border: '1px solid var(--border-color)', marginBottom: '1rem', animation: 'fadeIn 0.3s ease-out' }}>
             <input type="text" placeholder="Nombre (Sueldo, Extra...)" value={newIncName} onChange={e => setNewIncName(e.target.value)} style={{ ...inputStyle, marginBottom: '8px' }} />
             <input type="number" placeholder="Monto" value={newIncAmount} onChange={e => setNewIncAmount(e.target.value)} style={{ ...inputStyle, marginBottom: '12px' }} />
+            <textarea aria-label="Información del ingreso" placeholder="Información (opcional), por ejemplo, fecha de pago"
+              rows={2} value={newIncInformation} onChange={e => setNewIncInformation(e.target.value)}
+              style={{ ...inputStyle, marginBottom: '12px', fontFamily: 'inherit', resize: 'vertical' }} />
             <div style={{ display: 'flex', gap: '8px' }}>
               <button onClick={() => setShowIncomeForm(false)} style={{ ...btnSecondary, flex: 1 }}>Cancelar</button>
               <button onClick={handleSaveIncome} style={{ ...btnPrimary, flex: 1 }}>Guardar</button>
@@ -208,7 +223,7 @@ export function FinanzasConfigView({
                 <span style={{ fontSize: '13px', color: 'var(--text-muted)' }}>{formatCLP(inc.amount)}</span>
               </div>
               <div style={{ display: 'flex', gap: '4px' }}>
-                <button onClick={() => { setShowIncomeForm(true); setEditingIncId(inc.id); setNewIncName(inc.name); setNewIncAmount(inc.amount); }} style={iconBtnStyle}><Pencil size={16} color="#9ca3af" /></button>
+                <button aria-label={`Editar ingreso ${inc.name}`} onClick={() => { setShowIncomeForm(true); setEditingIncId(inc.id); setNewIncName(inc.name); setNewIncAmount(inc.amount); setNewIncInformation(inc.information ?? ''); }} style={iconBtnStyle}><Pencil size={16} color="#9ca3af" /></button>
                 <button onClick={() => onDeleteIncomeSource(inc.id)} style={iconBtnStyle}><Trash2 size={16} color="#9ca3af" /></button>
               </div>
             </div>
@@ -263,9 +278,7 @@ export function FinanzasConfigView({
             <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '8px' }}>
               {[
                 { type: 'expense', label: 'Suma Gasto' },
-                { type: 'credit', label: 'Resta Gasto' },
-                { type: 'saving', label: 'Ahorro' },
-                { type: 'fixed_expense', label: 'Gasto Fijo' }
+                { type: 'credit', label: 'Resta Gasto' }
               ].map(item => (
                 <button
                   key={item.type}
@@ -341,8 +354,7 @@ export function FinanzasConfigView({
                       {[
                         { type: 'expense', label: 'SUMA' },
                         { type: 'credit', label: 'RESTA' },
-                        { type: 'saving', label: 'AHORRO' },
-                        { type: 'fixed_expense', label: 'FIJO' }
+                        { type: 'saving', label: 'AHORRO' }
                       ].map(item => (
                         <button
                           key={item.type}
@@ -379,8 +391,7 @@ export function FinanzasConfigView({
                       <span style={{ display: 'block', fontSize: '15px', fontWeight: '600', color: 'var(--text-main)' }}>{cat.name}</span>
                       <span style={{ fontSize: '10px', color: 'var(--text-muted)', fontWeight: '700', textTransform: 'uppercase' }}>
                         {cat.effectType === 'credit' ? 'RESTA GASTO' : 
-                         cat.effectType === 'saving' ? 'AHORRO' : 
-                         cat.effectType === 'fixed_expense' ? 'GASTO FIJO' : 'SUMA GASTO'}
+                         cat.effectType === 'saving' ? 'AHORRO' : 'SUMA GASTO'}
                       </span>
                     </div>
                     <div style={{ display: 'flex', flexDirection: 'column', gap: '2px', marginRight: '4px' }}>
@@ -428,15 +439,20 @@ export function FinanzasConfigView({
                     <div style={{ flex: 1, display: 'flex', flexWrap: 'wrap', gap: '8px', alignItems: 'center' }}>
                       <input type="text" value={editSubName} onChange={e => setEditSubName(e.target.value)}
                         style={{ ...inputStyle, flex: 2, padding: '8px 12px', margin: 0 }} autoFocus />
-                      {cat.effectType === 'fixed_expense' && (
-                        <input type="number" placeholder="Monto fijo" value={editSubAmount} onChange={e => setEditSubAmount(e.target.value)}
-                          style={{ ...inputStyle, flex: 1, padding: '8px 12px', margin: 0 }} />
-                      )}
-                      <button onClick={saveEditSub} style={{ ...btnPrimary, padding: '8px 12px', fontSize: '13px' }}>OK</button>
+                      <input type="number" min="0" step="1" aria-label="Monto fijo opcional" placeholder="Monto fijo (opcional)" value={editSubAmount} onChange={e => setEditSubAmount(e.target.value)}
+                        style={{ ...inputStyle, flex: 1, padding: '8px 12px', margin: 0 }} />
+                      <textarea aria-label="Información de la subcategoría" placeholder="Información (opcional)" value={editSubInformation}
+                        onChange={e => setEditSubInformation(e.target.value)} rows={2}
+                        style={{ ...inputStyle, flexBasis: '100%', padding: '8px 12px', margin: 0, fontFamily: 'inherit', resize: 'vertical' }} />
+                      <button onClick={() => setEditingSubId(null)} style={{ ...btnSecondary, padding: '8px 12px', fontSize: '13px' }}>Cancelar</button>
+                      <button onClick={saveEditSub} style={{ ...btnPrimary, padding: '8px 12px', fontSize: '13px' }}>Guardar</button>
                     </div>
                   ) : (
                     <>
-                      <span style={{ flex: 1, fontSize: '14px', fontWeight: '500', color: 'var(--text-main)' }}>{sub.name}</span>
+                      <span style={{ flex: 1, fontSize: '14px', fontWeight: '500', color: 'var(--text-main)' }}>
+                        {sub.name}
+                        {sub.monthlyAmount > 0 && <small style={{ display: 'block', color: 'var(--text-muted)' }}>Fijo · {formatCLP(sub.monthlyAmount)}</small>}
+                      </span>
                       <button onClick={() => startEditSub(sub)} style={iconBtnStyle}><Pencil size={16} color="#9ca3af" /></button>
                       <button onClick={() => handleDeleteSub(sub.id, sub.name)} style={iconBtnStyle}><Trash2 size={16} color="#9ca3af" /></button>
                     </>
@@ -447,13 +463,11 @@ export function FinanzasConfigView({
               {!isEditing && (
                 addingSubForCat === cat.id ? (
                   <div style={{ padding: '0.75rem 1.25rem 0.75rem 3.5rem', display: 'flex', flexDirection: 'column', gap: '8px' }}>
-                    <div style={{ display: 'flex', gap: '8px', alignItems: 'center' }}>
+                    <div style={{ display: 'flex', flexWrap: 'wrap', gap: '8px', alignItems: 'center' }}>
                       <input type="text" placeholder="Nombre subcategoría" value={newSubName} onChange={e => setNewSubName(e.target.value)}
                         style={{ ...inputStyle, flex: 1, padding: '8px 12px', margin: 0 }} autoFocus />
-                      {cat.effectType === 'fixed_expense' && (
-                        <input type="number" placeholder="Monto fijo" value={newSubAmount} onChange={e => setNewSubAmount(e.target.value)}
-                          style={{ ...inputStyle, width: '100px', padding: '8px 12px', margin: 0 }} />
-                      )}
+                      <input type="number" min="0" step="1" aria-label="Monto fijo opcional" placeholder="Monto fijo (opcional)" value={newSubAmount} onChange={e => setNewSubAmount(e.target.value)}
+                        style={{ ...inputStyle, flex: 1, padding: '8px 12px', margin: 0 }} />
                     </div>
                     <div style={{ display: 'flex', gap: '8px' }}>
                       <button onClick={() => handleAddSub(cat.id)} style={{ ...btnPrimary, flex: 1, padding: '8px 12px', fontSize: '13px' }}>Guardar Subcategoría</button>
@@ -462,7 +476,7 @@ export function FinanzasConfigView({
                   </div>
                 ) : (
                   <button
-                    onClick={() => { setAddingSubForCat(cat.id); setNewSubName(''); }}
+                    onClick={() => { setAddingSubForCat(cat.id); setNewSubName(''); setNewSubAmount(''); }}
                     style={{
                       margin: '0.75rem 1.25rem 0.75rem 3.5rem',
                       padding: '10px', width: 'calc(100% - 4.75rem)',

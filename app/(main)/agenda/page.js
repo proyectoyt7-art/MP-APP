@@ -4,38 +4,21 @@ import { AgendaMainView } from '@/components/agenda/AgendaMainView';
 import { AgendaAddItemView } from '@/components/agenda/AgendaAddItemView';
 import { AgendaAddGoalView } from '@/components/agenda/AgendaAddGoalView';
 import { AgendaCalendarView } from '@/components/agenda/AgendaCalendarView';
+import { AgendaTypesSettingsView } from '@/components/agenda/AgendaTypesSettingsView';
+import { AgendaShoppingListView } from '@/components/agenda/AgendaShoppingListView';
+import { AgendaShoppingSettingsView } from '@/components/agenda/AgendaShoppingSettingsView';
+import { defaultAgendaItemTypes } from '@/components/agenda/agendaItemTypes';
 import { ConfirmModal } from '@/components/layout/ConfirmModal';
 
-import { supabase } from '@/lib/supabaseClient';
 import { getStorageKey } from '@/lib/storage';
-
-
-// ─── Seed data ───────────────────────────────────────────────
-const SEED_ITEMS = [
-  {
-    id: 'item_sample', title: 'Pendiente de ejemplo', priority: 'normal',
-    itemType: 'task', dueDate: null, dueTime: null, location: null, notes: null,
-    isCompleted: false, createdAt: new Date().toISOString()
-  },
-];
-
-const SEED_GOALS = [
-  {
-    id: 'goal_sample', title: 'Meta de ejemplo', description: 'Esta es una descripción corta de ejemplo para tu meta.',
-    category: 'Relaciones', timeHorizon: 'short', status: 'en_progreso',
-    coverGradient: 'linear-gradient(135deg, #f953c6 0%, #b91d73 100%)',
-    routineActivityId: null, createdAt: new Date().toISOString()
-  },
-];
-
-const SEED_CHECKPOINTS = [
-  { id: 'cp_sample_1', goalId: 'goal_sample', title: 'Mini objetivo 1', isCompleted: false, createdAt: new Date().toISOString() },
-  { id: 'cp_sample_2', goalId: 'goal_sample', title: 'Mini objetivo 2', isCompleted: false, createdAt: new Date().toISOString() },
-];
+import { readAgendaData, saveAgendaData } from '@/lib/agentHelpers';
+import { emptyShoppingList, updateShoppingList } from '@/lib/shoppingList';
 
 export default function AgendaPage() {
   const [isLoaded, setIsLoaded] = useState(false);
-  const [currentView, setCurrentView] = useState('main'); // main | addItem | addGoal | calendar | goalProgress
+  const [loadError, setLoadError] = useState(false);
+  const [saveError, setSaveError] = useState(false);
+  const [currentView, setCurrentView] = useState('main');
   const [activeTab, setActiveTab] = useState('pendientes');
   const [viewingGoalId, setViewingGoalId] = useState(null);
   const [expandedSections, setExpandedSections] = useState({
@@ -51,6 +34,8 @@ export default function AgendaPage() {
 
   // Data state
   const [agendaItems, setAgendaItems] = useState([]);
+  const [itemTypes, setItemTypes] = useState(defaultAgendaItemTypes);
+  const [shoppingList, setShoppingList] = useState(emptyShoppingList);
   const [goals, setGoals] = useState([]);
   const [goalCheckpoints, setGoalCheckpoints] = useState([]);
 
@@ -59,84 +44,50 @@ export default function AgendaPage() {
 
   // ─── Persistence ────────────────────────────────────────────
   useEffect(() => {
-    // Load Data
-    const saved = localStorage.getItem(getStorageKey('agenda_data'));
-    if (saved) {
-      const data = JSON.parse(saved);
-      setAgendaItems(data.agendaItems || []);
-      setGoals(data.goals || []);
-      setGoalCheckpoints(data.goalCheckpoints || []);
-    } else {
-      setAgendaItems(SEED_ITEMS);
-      setGoals(SEED_GOALS);
-      setGoalCheckpoints(SEED_CHECKPOINTS);
+    try {
+      const { agendaItems, goals, goalCheckpoints, itemTypes: storedTypes, shoppingList } = readAgendaData();
+      setAgendaItems(agendaItems);
+      if (Array.isArray(storedTypes) && storedTypes.length) setItemTypes(storedTypes);
+      setShoppingList(shoppingList ?? emptyShoppingList);
+      setGoals(goals);
+      setGoalCheckpoints(goalCheckpoints);
+      const savedUI = localStorage.getItem(getStorageKey('agenda_ui_state'));
+      if (savedUI) setExpandedSections(prev => ({ ...prev, ...JSON.parse(savedUI) }));
+      setIsLoaded(true);
+    } catch {
+      setLoadError(true);
     }
-
-    // Load UI State
-    const savedUI = localStorage.getItem(getStorageKey('agenda_ui_state'));
-    if (savedUI) {
-      setExpandedSections(JSON.parse(savedUI));
-    }
-
-    setIsLoaded(true);
   }, []);
 
   useEffect(() => {
-    if (isLoaded) {
-      localStorage.setItem(getStorageKey('agenda_data'), JSON.stringify({ agendaItems, goals, goalCheckpoints }));
+    if (!isLoaded) return;
+    try {
+      saveAgendaData({ agendaItems, goals, goalCheckpoints, itemTypes, shoppingList });
+    } catch {
+      setSaveError(true);
+      return;
     }
-  }, [agendaItems, goals, goalCheckpoints, isLoaded]);
+    setSaveError(false);
+  }, [isLoaded, agendaItems, goals, goalCheckpoints, itemTypes, shoppingList]);
 
   useEffect(() => {
-    if (isLoaded) {
-      localStorage.setItem(getStorageKey('agenda_ui_state'), JSON.stringify(expandedSections));
-    }
+    if (isLoaded) localStorage.setItem(getStorageKey('agenda_ui_state'), JSON.stringify(expandedSections));
   }, [expandedSections, isLoaded]);
 
   const toggleSection = useCallback((key) => {
-    setExpandedSections(prev => ({ ...prev, [key]: !prev[key] }));
+    setExpandedSections(prev => {
+      const newState = { ...prev, [key]: !prev[key] };
+      return newState;
+    });
   }, []);
 
   // ─── Item handlers ───────────────────────────────────────────
-  const addItem = useCallback(async (itemData) => {
-    const newItem = {
-      id: `item_${Date.now()}`,
-      ...itemData,
-      isCompleted: false,
-      createdAt: new Date().toISOString(),
-      updatedAt: new Date().toISOString(),
-    };
-    
-    // Save to local state then to Supabase
-    setAgendaItems(prev => [...prev, newItem]);
+  const addItem = useCallback((itemData) => {
+    const createdAt = new Date().toISOString();
+    const item = { ...itemData, id: crypto.randomUUID(), isCompleted: false, createdAt, updatedAt: createdAt };
+    setAgendaItems(prev => [...prev, item]);
     setCurrentView('main');
     setActiveTab('pendientes');
-
-    // Supabase insert
-    try {
-      const { error } = await supabase.from('Agenda_items').insert([{
-        title: newItem.title,
-        priority: newItem.priority,
-        due_date: newItem.dueDate || null,
-        due_time: newItem.dueTime || null,
-        location: newItem.location || null,
-        notes: newItem.notes || null,
-        is_completed: newItem.isCompleted || false,
-        created_at: new Date()
-      }]);
-      if (error) {
-        console.error("Error saving to Supabase (Agenda_items):", {
-          code: error.code,
-          message: error.message,
-          details: error.details,
-          hint: error.hint
-        });
-      } else {
-        console.log("Item saved successfully to Supabase");
-      }
-    } catch (err) {
-      console.error("Critical error connecting to Supabase:", err);
-    }
   }, []);
 
   const updateItem = useCallback((itemData) => {
@@ -169,18 +120,12 @@ export default function AgendaPage() {
 
   // ─── Goal handlers ───────────────────────────────────────────
   const addGoal = useCallback((goalData) => {
-    const { checkpoints = [], ...rest } = goalData;
-    const goalId = `goal_${Date.now()}`;
-    const newGoal = {
-      id: goalId, ...rest,
-      createdAt: new Date().toISOString(), updatedAt: new Date().toISOString(),
-    };
-    const newCheckpoints = checkpoints.map((c, idx) => ({
-      ...c, id: `cp_${Date.now()}_${idx}`, goalId,
-      createdAt: new Date().toISOString(),
-    }));
-    setGoals(prev => [...prev, newGoal]);
-    setGoalCheckpoints(prev => [...prev, ...newCheckpoints]);
+    const { checkpoints = [], ...fields } = goalData;
+    const id = crypto.randomUUID();
+    const createdAt = new Date().toISOString();
+    const steps = checkpoints.map(step => ({ ...step, id: crypto.randomUUID(), goalId: id, createdAt }));
+    setGoals(prev => [...prev, { ...fields, id, createdAt, updatedAt: createdAt }]);
+    setGoalCheckpoints(prev => [...prev, ...steps]);
     setCurrentView('main');
     setActiveTab('metas');
   }, []);
@@ -237,6 +182,19 @@ export default function AgendaPage() {
   const goAddGoal = () => { setEditingGoal(null); setCurrentView('addGoal'); };
   const goMain = () => { setEditingItem(null); setEditingGoal(null); setCurrentView('main'); };
   const goCalendar = () => setCurrentView('calendar');
+  const goShoppingSettings = () => setCurrentView('shoppingSettings');
+  const changeShoppingList = (action) => setShoppingList(previous => updateShoppingList(previous, action));
+  const saveItemType = (type) => {
+    setItemTypes(previous => previous.some(item => item.id === type.id)
+      ? previous.map(item => item.id === type.id ? type : item)
+      : [...previous, type]);
+  };
+  const deleteItemType = (typeId, replacementId) => {
+    setItemTypes(previous => previous.filter(type => type.id !== typeId));
+    setAgendaItems(previous => previous.map(item => (item.itemType || 'task') === typeId
+      ? { ...item, itemType: replacementId }
+      : item));
+  };
 
   // ─── Sorting: pending first, then by priority ─────────────────
   const sortedItems = [...agendaItems].sort((a, b) => {
@@ -246,13 +204,16 @@ export default function AgendaPage() {
     return (order[a.priority] ?? 1) - (order[b.priority] ?? 1);
   });
 
+  if (loadError) return <p role="alert">No se pudo abrir la agenda guardada en este navegador.</p>;
   if (!isLoaded) return <div style={{ backgroundColor: 'var(--bg-color)', minHeight: '100vh' }} />;
 
   return (
     <div style={{ backgroundColor: 'var(--bg-color)', minHeight: '100vh' }}>
+      {saveError && <p role="alert">No se pudieron guardar los últimos cambios de Agenda en este navegador.</p>}
       {currentView === 'main' && (
         <AgendaMainView
           items={sortedItems}
+          itemTypes={itemTypes}
           goals={goals}
           goalCheckpoints={goalCheckpoints}
           activeTab={activeTab}
@@ -268,6 +229,9 @@ export default function AgendaPage() {
           expandedSections={expandedSections}
           onToggleSection={toggleSection}
           onCalendarClick={goCalendar}
+          onSettingsClick={() => setCurrentView('types')}
+          onShoppingSettingsClick={goShoppingSettings}
+          shoppingContent={<AgendaShoppingListView list={shoppingList} onChange={changeShoppingList} onSettings={goShoppingSettings} />}
         />
       )}
       {currentView === 'goalProgress' && (
@@ -288,6 +252,7 @@ export default function AgendaPage() {
       {currentView === 'addItem' && (
         <AgendaAddItemView
           editItem={editingItem}
+          itemTypes={itemTypes}
           onSave={editingItem ? updateItem : addItem}
           onCancel={goMain}
         />
@@ -302,9 +267,16 @@ export default function AgendaPage() {
       {currentView === 'calendar' && (
         <AgendaCalendarView
           items={agendaItems}
+          itemTypes={itemTypes}
           onToggleItem={toggleItem}
           onBack={goMain}
         />
+      )}
+      {currentView === 'types' && (
+        <AgendaTypesSettingsView types={itemTypes} items={agendaItems} onSave={saveItemType} onDelete={deleteItemType} onBack={goMain} />
+      )}
+      {currentView === 'shoppingSettings' && (
+        <AgendaShoppingSettingsView categories={shoppingList.categories} onChange={changeShoppingList} onBack={goMain} />
       )}
 
       {/* MODAL DE CONFIRMACIÓN */}

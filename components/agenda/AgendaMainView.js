@@ -1,5 +1,6 @@
-import { useState } from 'react';
-import { Calendar, Plus, Check, Clock, MapPin, Pencil, Trash2, Target, ChevronRight, ChevronDown, ChevronUp, Image, X, ArrowLeft } from 'lucide-react';
+import { useId, useState } from 'react';
+import { Calendar, Plus, Check, Clock, MapPin, Pencil, Trash2, Target, ChevronRight, ChevronDown, ChevronUp, Image, X, ArrowLeft, Settings, Info } from 'lucide-react';
+import { agendaItemTypeStyle } from './agendaItemTypes';
 
 const COVER_GRADIENTS = {
   Personal: 'linear-gradient(135deg, #667eea 0%, #764ba2 100%)',
@@ -25,9 +26,7 @@ const STATUS_CONFIG = {
   pausado: { label: 'Pausado', color: '#94a3b8' },
 };
 
-const ITEM_TYPE_ICONS = { task: null, appointment: '🩺', meeting: '👥', reminder: '🔔' };
-
-function CollapsibleSection({ priorityKey, isOpen, onToggleSection, items, onToggle, onEdit, onDelete }) {
+function CollapsibleSection({ priorityKey, isOpen, onToggleSection, items, typesById, onToggle, onEdit, onDelete }) {
   const cfg = PRIORITY_CONFIG[priorityKey];
 
   if (items.length === 0) return null;
@@ -35,7 +34,13 @@ function CollapsibleSection({ priorityKey, isOpen, onToggleSection, items, onTog
   return (
     <div style={{ marginBottom: '1.5rem' }}>
       <button 
-        onClick={() => onToggleSection(priorityKey)}
+        onClick={() => {
+          if (typeof onToggleSection === 'function') {
+            onToggleSection(priorityKey);
+          } else {
+            console.warn("onToggleSection is not defined or is not a function in CollapsibleSection");
+          }
+        }}
         style={{
           display: 'flex', alignItems: 'center', gap: '8px', 
           width: '100%', padding: '4px 0', border: 'none', background: 'none',
@@ -52,7 +57,7 @@ function CollapsibleSection({ priorityKey, isOpen, onToggleSection, items, onTog
       {isOpen && (
         <div className="fade-in" style={{ display: 'flex', flexDirection: 'column', gap: '8px' }}>
           {items.map(item => (
-            <AgendaItemRow key={item.id} item={item} onToggle={onToggle} onEdit={onEdit} onDelete={onDelete} />
+            <AgendaItemRow key={item.id} item={item} type={typesById.get(item.itemType || 'task')} onToggle={onToggle} onEdit={onEdit} onDelete={onDelete} />
           ))}
         </div>
       )}
@@ -60,8 +65,9 @@ function CollapsibleSection({ priorityKey, isOpen, onToggleSection, items, onTog
   );
 }
 
-function PendientesTab({ items, onToggle, onEdit, onDelete, expandedSections, onToggleSection }) {
+function PendientesTab({ items, itemTypes, onToggle, onEdit, onDelete, expandedSections, onToggleSection }) {
   const priorityOrder = ['urgent', 'normal', 'no_rush', 'annotation'];
+  const typesById = new Map(itemTypes.map(type => [type.id, type]));
 
   if (items.length === 0) {
     return (
@@ -81,6 +87,7 @@ function PendientesTab({ items, onToggle, onEdit, onDelete, expandedSections, on
           priorityKey={pkg} 
           isOpen={expandedSections[pkg]}
           onToggleSection={onToggleSection}
+          typesById={typesById}
           items={items.filter(i => i.priority === pkg)} 
           onToggle={onToggle} 
           onEdit={onEdit} 
@@ -91,9 +98,11 @@ function PendientesTab({ items, onToggle, onEdit, onDelete, expandedSections, on
   );
 }
 
-function AgendaItemRow({ item, onToggle, onEdit, onDelete }) {
+function AgendaItemRow({ item, type, onToggle, onEdit, onDelete }) {
   const [showImage, setShowImage] = useState(false);
-  const typeIcon = ITEM_TYPE_ICONS[item.itemType];
+  const [showNote, setShowNote] = useState(false);
+  const noteId = useId();
+  const note = item.notes?.trim();
 
   return (
     <>
@@ -103,6 +112,7 @@ function AgendaItemRow({ item, onToggle, onEdit, onDelete }) {
       padding: '1rem', display: 'flex', alignItems: 'flex-start', gap: '12px',
       opacity: item.isCompleted ? 0.55 : 1,
       transition: 'opacity 0.3s',
+      ...agendaItemTypeStyle(type),
     }}>
       {/* Checkbox */}
       <button
@@ -119,9 +129,9 @@ function AgendaItemRow({ item, onToggle, onEdit, onDelete }) {
       </button>
 
         {/* Content */}
-        <div style={{ flex: 1, cursor: 'pointer' }}>
+        <div style={{ flex: 1, minWidth: 0, cursor: 'pointer' }}>
           <div style={{ display: 'flex', alignItems: 'baseline', gap: '6px', flexWrap: 'wrap' }}>
-            {typeIcon && <span style={{ fontSize: '13px' }}>{typeIcon}</span>}
+            {type && <span title={type.name} aria-label={type.name} style={{ fontSize: '13px' }}>{type.emoji}</span>}
             <span style={{
               fontSize: '15px', fontWeight: '600', color: 'var(--text-main)',
               textDecoration: item.isCompleted ? 'line-through' : 'none',
@@ -148,10 +158,23 @@ function AgendaItemRow({ item, onToggle, onEdit, onDelete }) {
 
         {/* Actions */}
         <div style={{ display: 'flex', gap: '4px', flexShrink: 0 }}>
+          {note && (
+            <button type="button" onClick={() => setShowNote(previous => !previous)} style={iconBtn}
+              aria-label={`Nota de ${item.title}`} aria-expanded={showNote} aria-controls={showNote ? noteId : undefined}>
+              <Info size={14} color="#64748b" aria-hidden="true" />
+            </button>
+          )}
           <button onClick={() => onEdit(item)} style={iconBtn}><Pencil size={14} color="#94a3b8" /></button>
           <button onClick={() => onDelete(item.id)} style={iconBtn}><Trash2 size={14} color="#94a3b8" /></button>
         </div>
       </div>
+      {note && showNote && (
+        <p id={noteId} style={{
+          margin: '0 0 4px 1rem', padding: '8px 12px', borderRadius: '10px',
+          backgroundColor: '#f1f5f9', color: 'var(--text-main)', fontSize: '13px',
+          whiteSpace: 'pre-wrap', overflowWrap: 'anywhere', cursor: 'text'
+        }}>{note}</p>
+      )}
 
       {/* Image Modal */}
       {showImage && item.imageUrl && (
@@ -371,9 +394,9 @@ function GoalProgressView({ goal, checkpoints, onToggleCheckpoint, onBack, onEdi
 }
 
 export function AgendaMainView({
-  items, goals, goalCheckpoints, activeTab, onTabChange,
+  items, itemTypes = [], goals, goalCheckpoints, activeTab, onTabChange,
   onAddItem, onAddGoal, onToggleItem, onEditItem, onDeleteItem,
-  onEditGoal, onDeleteGoal, onCalendarClick,
+  onEditGoal, onDeleteGoal, onCalendarClick, onSettingsClick, onShoppingSettingsClick, shoppingContent,
   viewingGoalId, isViewingProgress, onToggleCheckpoint, onBack, onViewGoalProgress,
   expandedSections, onToggleSection
 }) {
@@ -404,12 +427,21 @@ export function AgendaMainView({
         position: 'relative',
       }}>
         <h1 style={{ fontSize: '20px', fontWeight: '600', color: 'var(--text-main)', margin: 0 }}>Agenda</h1>
-        <div style={{ position: 'absolute', right: '1.5rem', top: '50%', transform: 'translateY(-50%)' }}>
-          <button
+        <div style={{ position: 'absolute', right: '1.5rem', top: '50%', transform: 'translateY(-50%)', display: 'flex', gap: '6px' }}>
+          {activeTab !== 'listas' && <button
             onClick={onCalendarClick}
+            aria-label="Calendario de Agenda"
             style={{ background: 'none', border: 'none', cursor: 'pointer', color: 'var(--text-main)', padding: '6px', display: 'flex' }}
           >
             <Calendar size={22} />
+          </button>}
+          <button
+            type="button"
+            onClick={activeTab === 'listas' ? onShoppingSettingsClick : onSettingsClick}
+            aria-label={activeTab === 'listas' ? 'Configurar Listas' : 'Configurar tipos de pendientes'}
+            style={{ background: 'none', border: 'none', cursor: 'pointer', color: 'var(--text-main)', padding: '6px', display: 'flex' }}
+          >
+            <Settings size={22} aria-hidden="true" />
           </button>
         </div>
       </header>
@@ -422,18 +454,23 @@ export function AgendaMainView({
           border: '1px solid var(--border-color)', padding: '4px',
         }}>
           {[
+            { key: 'listas', label: 'Listas' },
             { key: 'pendientes', label: 'Pendientes', count: pendingCount },
             { key: 'metas', label: 'Metas', count: goals.length },
           ].map(tab => (
             <button
               key={tab.key}
+              type="button"
+              aria-pressed={activeTab === tab.key}
               onClick={() => onTabChange(tab.key)}
               style={{
-                flex: 1, padding: '10px 8px', borderRadius: '12px', border: 'none', cursor: 'pointer',
+                flex: activeTab === tab.key ? '1.65 1 0' : '1 1 0',
+                minWidth: 0, padding: '10px 4px', borderRadius: '12px', border: 'none', cursor: 'pointer',
                 backgroundColor: activeTab === tab.key ? '#22c55e' : 'transparent',
                 color: activeTab === tab.key ? 'white' : 'var(--text-muted)',
-                fontSize: '14px', fontWeight: '700', transition: 'all 0.2s',
-                display: 'flex', alignItems: 'center', justifyContent: 'center', gap: '6px',
+                fontSize: 'clamp(12px, 3.5vw, 14px)', fontWeight: '700',
+                transition: 'flex-grow 0.2s, background-color 0.2s, color 0.2s',
+                display: 'flex', alignItems: 'center', justifyContent: 'center', flexWrap: 'wrap', gap: '4px',
               }}
             >
               {tab.label}
@@ -453,22 +490,27 @@ export function AgendaMainView({
 
       {/* Tab content */}
       <div style={{ paddingBottom: '100px' }}>
-        {activeTab === 'pendientes' ? (
+        {activeTab === 'listas' && shoppingContent}
+        {activeTab === 'pendientes' && (
           <PendientesTab 
             items={items} 
+            itemTypes={itemTypes}
             onToggle={onToggleItem} 
             onEdit={onEditItem} 
             onDelete={onDeleteItem} 
             expandedSections={expandedSections} 
             onToggleSection={onToggleSection} 
           />
-        ) : (
+        )}
+        {activeTab === 'metas' && (
           <MetasTab goals={goals} goalCheckpoints={goalCheckpoints} onAddGoal={onAddGoal} onEditGoal={onEditGoal} onDeleteGoal={onDeleteGoal} onViewGoalProgress={onViewGoalProgress} />
         )}
       </div>
 
       {/* FAB */}
-      <button
+      {activeTab !== 'listas' && <button
+        type="button"
+        aria-label={activeTab === 'pendientes' ? 'Añadir pendiente' : 'Añadir meta'}
         onClick={activeTab === 'pendientes' ? onAddItem : onAddGoal}
         style={{
           position: 'fixed', bottom: '86px', right: '1.5rem',
@@ -480,7 +522,7 @@ export function AgendaMainView({
         }}
       >
         <Plus size={26} color="white" />
-      </button>
+      </button>}
     </div>
   );
 }

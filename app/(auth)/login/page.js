@@ -1,6 +1,7 @@
 'use client';
 import { useState, useEffect } from 'react';
 import { useRouter } from 'next/navigation';
+import { matchesLocalPassword, protectLocalPassword, readLocalSession, readLocalUsers } from '@/lib/localAccount';
 
 export default function LoginPage() {
   const router = useRouter();
@@ -20,75 +21,44 @@ export default function LoginPage() {
     setError('');
   }, [isRegister]);
 
-  // Check if already logged in
   useEffect(() => {
-    const session = localStorage.getItem('auth_session');
-    if (session) {
-      const sessionData = JSON.parse(session);
-      if (sessionData.isLoggedIn) {
-        router.push('/inicio');
-      }
-    }
+    if (readLocalSession()) router.replace('/inicio');
   }, [router]);
 
-  const handleAuth = (e) => {
-    e.preventDefault();
+  const handleAuth = async (event) => {
+    event.preventDefault();
     setError('');
-    setLoading(true);
-
-    // Basic Validations
-    if (!email || !password || (!isRegister && false) || (isRegister && !name)) {
+    const address = email.trim().toLowerCase();
+    if (!address || !password || (isRegister && !name.trim())) {
       setError('Por favor completa todos los campos.');
-      setLoading(false);
       return;
     }
-
-    const users = JSON.parse(localStorage.getItem('auth_users') || '[]');
-
-    if (isRegister) {
-      // Register logic
-      const userExists = users.find(u => u.email === email);
-      if (userExists) {
-        setError('Este correo ya está registrado.');
-        setLoading(false);
+    setLoading(true);
+    try {
+      const users = readLocalUsers();
+      const existing = users.find(user => user.email.toLowerCase() === address);
+      if (isRegister && existing) {
+        setError('Este correo ya está registrado en este navegador.');
         return;
       }
-
-      const newUser = {
-        id: Date.now().toString(),
-        name,
-        email,
-        password, // In a real app, this should be hashed
-        created_at: new Date().toISOString()
-      };
-
-      users.push(newUser);
-      localStorage.setItem('auth_users', JSON.stringify(users));
-      
-      // Auto login after register
-      localStorage.setItem('auth_session', JSON.stringify({
-        isLoggedIn: true,
-        userId: newUser.id,
-        email: newUser.email,
-        name: newUser.name
-      }));
-      
-      router.push('/inicio');
-    } else {
-      // Login logic
-      const user = users.find(u => u.email === email && u.password === password);
-      if (user) {
-        localStorage.setItem('auth_session', JSON.stringify({
-          isLoggedIn: true,
-          userId: user.id,
-          email: user.email,
-          name: user.name
-        }));
-        router.push('/inicio');
-      } else {
+      if (!isRegister && !(await matchesLocalPassword(existing, password))) {
         setError('Correo o contraseña incorrectos.');
-        setLoading(false);
+        return;
       }
+      let user = existing;
+      if (!user?.passwordHash) {
+        user = await protectLocalPassword(existing || { id: crypto.randomUUID(), name: name.trim(), email: address }, password);
+        const updated = existing ? users.map(item => item.id === user.id ? user : item) : [...users, user];
+        localStorage.setItem('auth_users', JSON.stringify(updated));
+      }
+      localStorage.setItem('auth_session', JSON.stringify({
+        isLoggedIn: true, userId: user.id, name: user.name, email: user.email, profileImage: user.profileImage
+      }));
+      router.push('/inicio');
+    } catch {
+      setError('No se pudo acceder al almacenamiento local del navegador.');
+    } finally {
+      setLoading(false);
     }
   };
 
@@ -293,7 +263,7 @@ export default function LoginPage() {
                 <button 
                   onClick={() => {
                     if (!recoveryEmail) return alert('Ingresa un correo');
-                    setRecoveryMessage('La recuperación por correo quedará habilitada al conectar el sistema real de autenticación.');
+                    setRecoveryMessage('Las cuentas locales no tienen recuperación por correo. Usa el navegador donde creaste tu cuenta.');
                   }}
                   style={{
                     backgroundColor: 'var(--text-main)', color: 'white', padding: '12px',

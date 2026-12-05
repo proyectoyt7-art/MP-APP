@@ -68,7 +68,6 @@ export function AgendaAddGoalView({ editGoal, onSave, onCancel }) {
       coverGradient: COVER_GRADIENTS[category],
       coverImage,
       checkpoints,
-      routineActivityId: null,
     });
   };
 

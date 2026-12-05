@@ -1,6 +1,7 @@
 "use client"
 import { useState, useEffect } from 'react';
 import { ChevronLeft, MapPin, Clock, Calendar, FileText } from 'lucide-react';
+import { agendaItemTypeStyle } from './agendaItemTypes';
 
 const PRIORITIES = [
   { value: 'urgent', label: 'Urgente' },
@@ -8,18 +9,12 @@ const PRIORITIES = [
   { value: 'no_rush', label: 'Sin apuro' },
   { value: 'annotation', label: 'Anotación' },
 ];
-const ITEM_TYPES = [
-  { value: 'task', label: 'Tarea', icon: '✓' },
-  { value: 'appointment', label: 'Cita', icon: '🩺' },
-  { value: 'meeting', label: 'Reunión', icon: '👥' },
-  { value: 'reminder', label: 'Recordatorio', icon: '🔔' },
-];
-
-export function AgendaAddItemView({ editItem, onSave, onCancel }) {
+export function AgendaAddItemView({ editItem, itemTypes, onSave, onCancel }) {
   const isEditing = !!editItem;
+  const defaultTypeId = itemTypes.find(type => type.id === 'task')?.id ?? itemTypes[0]?.id;
 
   const [title, setTitle] = useState('');
-  const [itemType, setItemType] = useState('task');
+  const [itemType, setItemType] = useState(defaultTypeId);
   const [category, setCategory] = useState('Personal');
   const [priority, setPriority] = useState('normal');
   const [dueDate, setDueDate] = useState('');
@@ -31,7 +26,7 @@ export function AgendaAddItemView({ editItem, onSave, onCancel }) {
   useEffect(() => {
     if (editItem) {
       setTitle(editItem.title || '');
-      setItemType(editItem.itemType || 'task');
+      setItemType(editItem.itemType || defaultTypeId);
       setCategory(editItem.category || 'Personal');
       setPriority(editItem.priority || 'normal');
       setDueDate(editItem.dueDate || '');
@@ -40,7 +35,7 @@ export function AgendaAddItemView({ editItem, onSave, onCancel }) {
       setNotes(editItem.notes || '');
       setImageUrl(editItem.imageUrl || null);
     }
-  }, [editItem]);
+  }, [editItem, defaultTypeId]);
 
   const handleSave = () => {
     if (!title.trim()) return;
@@ -131,19 +126,18 @@ export function AgendaAddItemView({ editItem, onSave, onCancel }) {
         {/* Item Type */}
         <div>
           <label style={labelStyle}>Tipo</label>
-          <div style={{ display: 'grid', gridTemplateColumns: 'repeat(4, 1fr)', gap: '8px' }}>
-            {ITEM_TYPES.map(t => (
-              <button key={t.value} onClick={() => setItemType(t.value)} style={{
+          <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(76px, 1fr))', gap: '8px' }}>
+            {itemTypes.map(type => (
+              <button key={type.id} type="button" aria-pressed={itemType === type.id} onClick={() => setItemType(type.id)} style={{
                 padding: '10px 6px', borderRadius: '12px', fontSize: '12px', fontWeight: '600',
-                border: '1.5px solid',
-                borderColor: itemType === t.value ? '#22c55e' : 'var(--border-color)',
-                backgroundColor: itemType === t.value ? '#f0fdf4' : 'var(--card-bg)',
-                color: itemType === t.value ? '#16a34a' : 'var(--text-muted)',
+                border: '1.5px solid var(--border-color)', backgroundColor: 'var(--card-bg)',
+                color: itemType === type.id ? 'var(--text-main)' : 'var(--text-muted)',
                 cursor: 'pointer', display: 'flex', flexDirection: 'column', alignItems: 'center', gap: '4px',
-                transition: 'all 0.15s',
+                transition: 'all 0.15s', overflowWrap: 'anywhere',
+                ...(itemType === type.id ? agendaItemTypeStyle(type, true) : {}),
               }}>
-                <span style={{ fontSize: '16px' }}>{t.icon}</span>
-                {t.label}
+                <span aria-hidden="true" style={{ fontSize: '16px' }}>{type.emoji}</span>
+                {type.name}
               </button>
             ))}
           </div>

@@ -71,13 +71,7 @@ body {
   opacity: 0.9;
 }
 
-.action-card-diario { background-color: #f1f5f9; border-color: #e2e8f0; }
-.action-card-diario:active { background-color: #e2e8f0; }
-.action-card-diario .icon-container { color: #64748b; }
 
-.action-card-rutina { background-color: #fff7ed; border-color: #ffedd5; }
-.action-card-rutina:active { background-color: #ffedd5; }
-.action-card-rutina .icon-container { color: #f97316; }
 
 .action-card-agenda { background-color: #f5f3ff; border-color: #ede9fe; }
 .action-card-agenda:active { background-color: #ede9fe; }
