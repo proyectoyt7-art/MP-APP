@@ -6,6 +6,7 @@ export function FinanzasAddExpenseModal({ subcategoryName, onSubmit, onClose, cu
   const [mode, setMode] = useState('add'); // 'add' | 'subtract'
   const [isClosing, setIsClosing] = useState(false);
   const inputRef = useRef(null);
+  const submitting = useRef(false);
 
   useEffect(() => {
     // Auto-focus the amount input
@@ -18,7 +19,8 @@ export function FinanzasAddExpenseModal({ subcategoryName, onSubmit, onClose, cu
     setTimeout(onClose, 200);
   };
 
-  const handleSubmit = () => {
+  const handleSubmit = async () => {
+    if (submitting.current || isClosing) return;
     const parsedAmount = parseInt(amount);
     if (parsedAmount > 0) {
       const finalAmount = mode === 'add' ? parsedAmount : -parsedAmount;
@@ -29,7 +31,12 @@ export function FinanzasAddExpenseModal({ subcategoryName, onSubmit, onClose, cu
         return;
       }
       
-      onSubmit(finalAmount, ''); // No notes as requested
+      submitting.current = true;
+      try {
+        await onSubmit(finalAmount, '');
+      } finally {
+        submitting.current = false;
+      }
     }
   };
 

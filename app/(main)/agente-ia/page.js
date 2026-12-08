@@ -20,14 +20,14 @@ export default function AgenteIAPage() {
     setMessages(prev => [...prev, { role: 'user', content: message }]);
     setIsTyping(true);
 
-    setTimeout(() => {
+    setTimeout(async () => {
       let reply;
       try {
         const { agendaItems } = readAgendaData();
         const { categories, subcategories } = readFinanzasData();
         const result = parseUserIntent(message, { agendaItems, categories, subcategories });
         if (result.intent === 'ADD_ITEM' && result.item) writeAgendaItem(result.item);
-        if (result.intent === 'ADD_EXPENSE' && result.item) writeFinanzasEntry(result.item);
+        if (result.intent === 'ADD_EXPENSE' && result.item) await writeFinanzasEntry(result.item);
         reply = result.reply;
       } catch {
         reply = 'No pude acceder a los datos locales del navegador. Puedes volver a intentarlo.';

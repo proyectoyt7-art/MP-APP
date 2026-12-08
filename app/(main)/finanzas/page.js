@@ -1,5 +1,5 @@
 "use client"
-import { useState, useEffect, useCallback, useMemo } from 'react';
+import { useState, useEffect, useCallback, useMemo, useRef } from 'react';
 import { FinanzasMainView } from '@/components/finanzas/FinanzasMainView';
 import { FinanzasConfigView } from '@/components/finanzas/FinanzasConfigView';
 import { FinanzasSavingsView } from '@/components/finanzas/FinanzasSavingsView';
@@ -7,11 +7,13 @@ import { FinanzasHistoryView } from '@/components/finanzas/FinanzasHistoryView';
 import { FinanzasMovementsView } from '@/components/finanzas/FinanzasMovementsView';
 import { FinanzasAddExpenseModal } from '@/components/finanzas/FinanzasAddExpenseModal';
 import { getStorageKey } from '@/lib/storage';
-
-
-// ─── Mock seed data ───────────────────────────────────────────
-import { readFinanceAnnotation, readFinanzasData, saveFinanzasData, withMovementNames } from '@/lib/agentHelpers';
+import { readFinanceAnnotation, readFinanzasData, updateFinanzasData, withMovementNames } from '@/lib/agentHelpers';
 import { activeFinancePayments, calculateFinanceMonth, financeDateKey, financeMonthKey, initializeFinancePayments, toggleFinancePayment, usesFixedAmount } from '@/lib/financePayments';
+
+const emptyFinances = {
+  categories: [], subcategories: [], entries: [], incomeSources: [], savingsItems: [],
+  monthlyNotes: [], monthlyAnotaciones: [], monthlyAdjustments: [], paymentTracking: null
+};
 
 function getNow() {
   return new Date();
@@ -23,65 +25,99 @@ function formatCLP(amount) {
 
 // ─── Page Component ───────────────────────────────────────────
 export default function FinanzasPage() {
-  const [isLoaded, setIsLoaded] = useState(false);
+  const [data, setData] = useState(null);
+  const storageKey = useRef(null);
+  const [annotationDrafts, setAnnotationDrafts] = useState({});
   const [loadError, setLoadError] = useState(false);
   const [saveError, setSaveError] = useState(false);
   const [currentView, setCurrentView] = useState('main');
   const currentYear = getNow().getFullYear();
 
-  const [categories, setCategories] = useState([]);
-  const [subcategories, setSubcategories] = useState([]);
-  const [entries, setEntries] = useState([]);
-  const [incomeSources, setIncomeSources] = useState([]);
-  const [savingsItems, setSavingsItems] = useState([]);
-  const [monthlyNotes, setMonthlyNotes] = useState([]); // Historial observations
-  const [monthlyAnotaciones, setMonthlyAnotaciones] = useState([]); // Main screen notes
-  const [financeAnnotation, setFinanceAnnotation] = useState('');
-  const [savingsAnnotation, setSavingsAnnotation] = useState('');
-  const [monthlyAdjustments, setMonthlyAdjustments] = useState([]); // Surplus overrides
-  const [paymentTracking, setPaymentTracking] = useState(null);
+  const {
+    categories, subcategories, entries, incomeSources, savingsItems, monthlyNotes,
+    monthlyAnotaciones, monthlyAdjustments, paymentTracking
+  } = data ?? emptyFinances;
+  const financeAnnotation = annotationDrafts.financeAnnotation?.value ?? (data ? readFinanceAnnotation(data) : '');
+  const savingsAnnotation = annotationDrafts.savingsAnnotation?.value ?? data?.savingsAnnotation ?? '';
   const [expandedCategories, setExpandedCategories] = useState({}); // { catId: true/false }
 
   // Modal state
   const [expenseModal, setExpenseModal] = useState({ open: false, categoryId: null, subcategoryId: null, subcategoryName: '' });
 
-  // ─── Persistence ────────────────────────────────────────────
   useEffect(() => {
+    const key = getStorageKey('finanzas_data');
+    storageKey.current = key;
+
+    const refresh = () => {
+      try {
+        if (getStorageKey('finanzas_data') !== key) throw new Error('La cuenta local cambió');
+        const latest = readFinanzasData();
+        setData({
+          ...latest,
+          paymentTracking: initializeFinancePayments(latest, financeDateKey(getNow()).slice(0, 7))
+        });
+        setLoadError(false);
+      } catch {
+        setLoadError(true);
+      }
+    };
+    const syncStorage = (event) => {
+      if (event.storageArea === localStorage && [key, 'auth_session', null].includes(event.key)) refresh();
+    };
+    const refreshWhenVisible = () => {
+      if (document.visibilityState === 'visible') refresh();
+    };
+
+    refresh();
     try {
-      const data = readFinanzasData();
-      setCategories(data.categories);
-      setSubcategories(data.subcategories);
-      setEntries(data.entries);
-      setIncomeSources(data.incomeSources);
-      setSavingsItems(data.savingsItems);
-      setMonthlyNotes(data.monthlyNotes);
-      setMonthlyAnotaciones(data.monthlyAnotaciones);
-      setFinanceAnnotation(readFinanceAnnotation(data));
-      setSavingsAnnotation(data.savingsAnnotation ?? '');
-      setMonthlyAdjustments(data.monthlyAdjustments);
-      setPaymentTracking(initializeFinancePayments(data, financeDateKey(getNow()).slice(0, 7)));
       const savedUI = localStorage.getItem(getStorageKey('finanzas_ui_state'));
       if (savedUI) setExpandedCategories(JSON.parse(savedUI).expandedCategories || {});
-      setIsLoaded(true);
     } catch {
-      setLoadError(true);
+      // A display preference must not prevent access to financial data.
     }
+    window.addEventListener('storage', syncStorage);
+    window.addEventListener('focus', refresh);
+    window.addEventListener('pageshow', refresh);
+    document.addEventListener('visibilitychange', refreshWhenVisible);
+    return () => {
+      window.removeEventListener('storage', syncStorage);
+      window.removeEventListener('focus', refresh);
+      window.removeEventListener('pageshow', refresh);
+      document.removeEventListener('visibilitychange', refreshWhenVisible);
+    };
   }, []);
 
-  useEffect(() => {
-    if (!isLoaded) return;
+  async function commit(update) {
     try {
-      saveFinanzasData({ categories, subcategories, entries, incomeSources, savingsItems, monthlyNotes, financeAnnotation, savingsAnnotation, monthlyAdjustments, paymentTracking });
+      if (storageKey.current !== getStorageKey('finanzas_data')) throw new Error('La cuenta local cambió');
+      await updateFinanzasData(previous => {
+        const paymentTracking = initializeFinancePayments(previous, financeDateKey(getNow()).slice(0, 7));
+        const changes = update({ ...previous, paymentTracking });
+        return previous.paymentTracking ? changes : { paymentTracking, ...changes };
+      });
+      if (storageKey.current === getStorageKey('finanzas_data')) {
+        setData(readFinanzasData());
+        setSaveError(false);
+      }
+      return true;
     } catch {
       setSaveError(true);
-      return;
+      return false;
     }
-    setSaveError(false);
-  }, [isLoaded, categories, subcategories, entries, incomeSources, savingsItems, monthlyNotes, financeAnnotation, savingsAnnotation, monthlyAdjustments, paymentTracking]);
+  }
 
-  useEffect(() => {
-    if (isLoaded) localStorage.setItem(getStorageKey('finanzas_ui_state'), JSON.stringify({ expandedCategories }));
-  }, [expandedCategories, isLoaded]);
+  function changeCollection(key, update) {
+    return commit(latest => ({ [key]: update(latest[key], latest) }));
+  }
+
+  function saveAnnotation(field, value) {
+    const draft = { value };
+    setAnnotationDrafts(previous => ({ ...previous, [field]: draft }));
+    void commit(() => ({ [field]: value })).then(saved => {
+      if (!saved) return;
+      setAnnotationDrafts(previous => previous[field] === draft ? { ...previous, [field]: null } : previous);
+    });
+  }
 
   const now = getNow();
   const monthIdxNow = now.getMonth();
@@ -91,12 +127,19 @@ export default function FinanzasPage() {
   const addEntry = (categoryId, subcategoryId, amount, note = '') => {
     const recordedAt = getNow();
     const date = financeDateKey(recordedAt);
-    const entry = withMovementNames(
-      { id: crypto.randomUUID(), categoryId, subcategoryId, amount: Math.round(amount), note, date, createdAt: recordedAt.toISOString() },
-      categories,
-      subcategories
-    );
-    setEntries(prev => [...prev, entry]);
+    const movement = { id: crypto.randomUUID(), categoryId, subcategoryId, amount: Math.round(amount), note, date, createdAt: recordedAt.toISOString() };
+    return changeCollection('entries', (previous, latest) => {
+      const subcategory = latest.subcategories.find(item => item.id === subcategoryId && item.categoryId === categoryId);
+      const month = date.slice(0, 7);
+      const fixed = activeFinancePayments(latest.paymentTracking.events, month).has(`fixed:${subcategoryId}`);
+      if (!subcategory || !latest.categories.some(item => item.id === categoryId) || fixed || usesFixedAmount(subcategory, month, latest.paymentTracking)) {
+        throw new Error('La categoría cambió');
+      }
+      const existing = previous.filter(item => item.subcategoryId === subcategoryId && item.date.startsWith(month))
+        .reduce((total, item) => total + item.amount, 0);
+      if (movement.amount < 0 && existing + movement.amount < 0) throw new Error('El monto disponible cambió');
+      return [...previous, withMovementNames(movement, latest.categories, latest.subcategories)];
+    });
   };
 
   const historyData = useMemo(() => {
@@ -178,10 +221,23 @@ export default function FinanzasPage() {
   const onTogglePayment = (details) => {
     const date = getNow();
     const id = crypto.randomUUID();
-    setPaymentTracking(previous => ({
-      ...previous,
-      events: toggleFinancePayment(previous.events, details, date, id)
-    }));
+    const month = financeDateKey(date).slice(0, 7);
+    const key = `${details.kind}:${details.sourceId}`;
+    const shouldMark = !activeFinancePayments(paymentTracking.events, month).has(key);
+    void changeCollection('paymentTracking', (previous, latest) => {
+      const isMarked = activeFinancePayments(previous.events, month).has(key);
+      if (isMarked === shouldMark) return previous;
+      if (!shouldMark) return { ...previous, events: toggleFinancePayment(previous.events, details, date, id) };
+      const source = details.kind === 'income'
+        ? latest.incomeSources.find(item => item.id === details.sourceId)
+        : latest.subcategories.find(item => item.id === details.sourceId);
+      const category = details.kind === 'fixed' && latest.categories.find(item => item.id === source?.categoryId);
+      const updated = details.kind === 'income'
+        ? { ...details, amount: Number(source?.amount), subcategoryName: source?.name }
+        : { ...details, amount: Number(source?.monthlyAmount), subcategoryName: source?.name, categoryId: category?.id, categoryName: category?.name, effectType: category?.effectType };
+      if (!(updated.amount > 0) || (details.kind === 'fixed' && !category)) throw new Error('El ingreso o gasto fijo cambió');
+      return { ...previous, events: toggleFinancePayment(previous.events, updated, date, id) };
+    });
   };
 
   const toggleFixedPayment = (category, subcategory) => onTogglePayment({
@@ -202,80 +258,98 @@ export default function FinanzasPage() {
     subcategoryName: source.name
   });
 
-  const saveAdjustment = (month, year, amount) => {
-    setMonthlyAdjustments(prev => {
-      const existing = prev.findIndex(a => a.month === month && a.year === year);
-      if (existing !== -1) {
-        if (amount === null) return prev.filter((_, i) => i !== existing); // Clear adjustment
-        const next = [...prev];
-        next[existing] = { ...next[existing], amount };
-        return next;
-      }
-      return amount === null ? prev : [...prev, { month, year, amount }];
+  function saveMonthlyField(key, month, year, fields) {
+    return changeCollection(key, previous => {
+      const matches = item => item.month === month && item.year === year;
+      if (fields === null) return previous.filter(item => !matches(item));
+      return previous.some(matches)
+        ? previous.map(item => matches(item) ? { ...item, ...fields } : item)
+        : [...previous, { month, year, ...fields }];
+    });
+  }
+
+  const saveAdjustment = (month, year, amount) =>
+    saveMonthlyField('monthlyAdjustments', month, year, amount === null ? null : { amount });
+  const saveMonthlyNote = (month, year, note) => saveMonthlyField('monthlyNotes', month, year, { note });
+
+  function updateById(key, id, fields) {
+    return changeCollection(key, previous => previous.map(item => item.id === id ? { ...item, ...fields } : item));
+  }
+
+  function deleteById(key, id) {
+    return changeCollection(key, previous => previous.filter(item => item.id !== id));
+  }
+
+  const addCategory = (name, budget, icon = '📁', effectType = 'expense') => {
+    const id = crypto.randomUUID();
+    return changeCollection('categories', previous => [
+      ...previous, { id, name, budget, icon, effectType, sortOrder: Math.max(-1, ...previous.map(item => item.sortOrder ?? 0)) + 1 }
+    ]);
+  };
+  const updateCategory = (id, fields) => updateById('categories', id, fields);
+  const deleteCategory = (id) => deleteById('categories', id);
+
+  function reorderCollection(key, ids, belongs = () => true) {
+    return changeCollection(key, previous => {
+      const current = previous.filter(belongs).sort((a, b) => a.sortOrder - b.sortOrder);
+      const known = new Set(current.map(item => item.id));
+      const order = [...ids.filter(id => known.has(id)), ...current.filter(item => !ids.includes(item.id)).map(item => item.id)];
+      const ranks = new Map(order.map((id, index) => [id, index]));
+      return previous.map(item => ranks.has(item.id) ? { ...item, sortOrder: ranks.get(item.id) } : item);
+    });
+  }
+  const reorderCategories = (ids) => reorderCollection('categories', ids);
+  const reorderSubcategories = (categoryId, ids) => reorderCollection('subcategories', ids, item => item.categoryId === categoryId);
+
+  const addSubcategory = (categoryId, name, monthlyAmount = 0) => {
+    const id = crypto.randomUUID();
+    return changeCollection('subcategories', (previous, latest) => {
+      if (!latest.categories.some(item => item.id === categoryId)) throw new Error('La categoría cambió');
+      return [...previous, {
+        id, categoryId, name, sortOrder: Math.max(-1, ...previous.map(item => item.sortOrder ?? 0)) + 1, monthlyAmount,
+        fixedFromMonth: monthlyAmount > 0 ? monthKeyNow : null
+      }];
     });
   };
-
-  const addCategory = useCallback((name, budget, icon = '📁', effectType = 'expense') => {
-    const maxSort = categories.length > 0 ? Math.max(...categories.map(c => c.sortOrder)) + 1 : 0;
-    setCategories(prev => [...prev, { id: `cat_${Date.now()}`, name, budget, icon, sortOrder: maxSort, effectType }]);
-  }, [categories]);
-
-  const updateCategory = (id, upd) => setCategories(prev => prev.map(c => c.id === id ? { ...c, ...upd } : c));
-  const deleteCategory = (id) => setCategories(prev => prev.filter(c => c.id !== id));
-  const reorderCategories = (newOrder) => setCategories(prev => {
-    return prev.map(c => {
-      const newIdx = newOrder.indexOf(c.id);
-      return newIdx !== -1 ? { ...c, sortOrder: newIdx } : c;
-    });
-  });
-
-  const addSubcategory = (categoryId, name, monthlyAmount = 0) =>
-    setSubcategories(prev => [...prev, {
-      id: `sub_${Date.now()}`, categoryId, name, sortOrder: prev.length, monthlyAmount,
-      fixedFromMonth: monthlyAmount > 0 ? monthKeyNow : null
-    }]);
-  const updateSubcategory = (id, changes) => setSubcategories(previous => previous.map(subcategory => {
+  const updateSubcategory = (id, changes) => changeCollection('subcategories', previous => previous.map(subcategory => {
     if (subcategory.id !== id) return subcategory;
     const updated = { ...subcategory, ...changes };
     if (!(subcategory.monthlyAmount > 0) && updated.monthlyAmount > 0) updated.fixedFromMonth = monthKeyNow;
     return updated;
   }));
-  const deleteSubcategory = (id) => setSubcategories(prev => prev.filter(s => s.id !== id));
-  const reorderSubcategories = (catId, order) => setSubcategories(prev => prev.map(s => s.categoryId === catId ? { ...s, sortOrder: order.indexOf(s.id) } : s));
+  const deleteSubcategory = (id) => deleteById('subcategories', id);
 
-  const addIncomeSource = (name, amount, information) =>
-    setIncomeSources(prev => [...prev, { id: `inc_${Date.now()}`, name, amount, information }]);
-  const updateIncomeSource = (id, upd) => setIncomeSources(prev => prev.map(i => i.id === id ? { ...i, ...upd } : i));
-  const deleteIncomeSource = (id) => setIncomeSources(prev => prev.filter(i => i.id !== id));
+  function addRecord(key, fields) {
+    const id = crypto.randomUUID();
+    return changeCollection(key, previous => [...previous, { id, ...fields }]);
+  }
+  const addIncomeSource = (name, amount, information) => addRecord('incomeSources', { name, amount, information });
+  const updateIncomeSource = (id, fields) => updateById('incomeSources', id, fields);
+  const deleteIncomeSource = (id) => deleteById('incomeSources', id);
 
-  const addSavingsItem = (name, amount) => setSavingsItems(prev => [...prev, { id: `sav_${Date.now()}`, name, amount }]);
-  const updateSavingsItem = (id, upd) => setSavingsItems(prev => prev.map(i => i.id === id ? { ...i, ...upd } : i));
-  const deleteSavingsItem = (id) => setSavingsItems(prev => prev.filter(i => i.id !== id));
-
-  const saveMonthlyNote = (month, year, note) => {
-    setMonthlyNotes(prev => {
-      const existing = prev.findIndex(n => n.month === month && n.year === year);
-      if (existing !== -1) {
-        const next = [...prev];
-        next[existing] = { ...next[existing], note };
-        return next;
-      }
-      return [...prev, { month, year, note }];
-    });
-  };
+  const addSavingsItem = (name, amount) => addRecord('savingsItems', { name, amount });
+  const updateSavingsItem = (id, fields) => updateById('savingsItems', id, fields);
+  const deleteSavingsItem = (id) => deleteById('savingsItems', id);
 
   const openExpenseModal = (catId, subId, name) => setExpenseModal({ open: true, categoryId: catId, subcategoryId: subId, subcategoryName: name });
   const closeExpenseModal = () => setExpenseModal({ open: false, categoryId: null, subcategoryId: null, subcategoryName: '' });
-  const handleExpenseSubmit = (amount, note) => {
+  const handleExpenseSubmit = async (amount, note) => {
     if (expenseModal.categoryId && expenseModal.subcategoryId && amount !== 0) {
-      addEntry(expenseModal.categoryId, expenseModal.subcategoryId, amount, note);
+      const saved = await addEntry(expenseModal.categoryId, expenseModal.subcategoryId, amount, note);
+      if (!saved) return;
     }
     closeExpenseModal();
   };
 
   const toggleCategoryExpansion = useCallback((catId) => {
-    setExpandedCategories(prev => ({ ...prev, [catId]: !prev[catId] }));
-  }, []);
+    const next = { ...expandedCategories, [catId]: expandedCategories[catId] === false };
+    setExpandedCategories(next);
+    try {
+      localStorage.setItem(getStorageKey('finanzas_ui_state'), JSON.stringify({ expandedCategories: next }));
+    } catch {
+      // The category can still expand when browser preferences cannot be saved.
+    }
+  }, [expandedCategories]);
 
   const goMain = () => setCurrentView('main');
   const goConfig = () => setCurrentView('config');
@@ -290,7 +364,7 @@ export default function FinanzasPage() {
   );
 
   if (loadError) return <p role="alert">No se pudieron abrir las finanzas guardadas en este navegador.</p>;
-  if (!isLoaded) return <div style={{ backgroundColor: 'var(--bg-color)' }} />;
+  if (!data) return <div style={{ backgroundColor: 'var(--bg-color)' }} />;
 
   return (
     <div style={{ backgroundColor: 'var(--bg-color)', minHeight: '100vh' }}>
@@ -316,7 +390,7 @@ export default function FinanzasPage() {
           onMovementsClick={() => setCurrentView('movements')}
           onSubcategoryClick={openExpenseModal}
           onToggleFixedPayment={toggleFixedPayment}
-          onSaveAnnotation={setFinanceAnnotation}
+          onSaveAnnotation={value => saveAnnotation('financeAnnotation', value)}
           formatCLP={formatCLP}
           expandedCategories={expandedCategories}
           onToggleCategory={toggleCategoryExpansion}
@@ -354,7 +428,7 @@ export default function FinanzasPage() {
           onDeleteSavingsItem={deleteSavingsItem}
           onSaveCategoryNote={(id, savingsNote) => updateCategory(id, { savingsNote })}
           annotation={savingsAnnotation}
-          onSaveAnnotation={setSavingsAnnotation}
+          onSaveAnnotation={value => saveAnnotation('savingsAnnotation', value)}
           formatCLP={formatCLP}
         />
       )}

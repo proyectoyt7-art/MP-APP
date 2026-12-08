@@ -26,6 +26,8 @@ Las cuentas locales conservan el formato anterior de sesión y los identificador
 
 Las anotaciones de Finanzas y Ahorros son independientes del mes. Si hay anotaciones mensuales anteriores de Finanzas, se recuperan al abrir la nueva sección y se conservan sus registros de origen. La información de subcategorías y las notas de cada ahorro se guardan junto con sus respectivos registros.
 
+Finanzas guarda cada cambio sobre los datos más recientes y actualiza las ventanas abiertas del mismo navegador, cuenta y dirección. Cuando el navegador ofrece Web Locks, el guardado de Finanzas y del asistente se realiza de a uno entre ventanas. Después de actualizar la aplicación, recarga las ventanas antiguas para que también usen este guardado.
+
 ## Ejecución local
 
 1. Usa Node.js 20.9 o posterior y npm. En PowerShell puedes usar `npm.cmd`.

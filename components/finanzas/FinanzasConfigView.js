@@ -1,5 +1,6 @@
-import { useState, useRef } from 'react';
+import { useEffect, useState, useRef } from 'react';
 import { ChevronLeft, Settings, Plus, Pencil, Trash2, GripVertical, PlusCircle, ChevronUp, ChevronDown } from 'lucide-react';
+import { ConfirmModal } from '../layout/ConfirmModal';
 
 const ICON_OPTIONS = ['🍽️', '🚗', '🩺', '🎬', '🏠', '📚', '👕', '💡', '💰', '🎁', '✈️', '🎮', '🛒', '📁'];
 
@@ -34,6 +35,10 @@ export function FinanzasConfigView({
   const [newSubName, setNewSubName] = useState('');
 
   const [showNewCatForm, setShowNewCatForm] = useState(false);
+  const [pendingDelete, setPendingDelete] = useState(null);
+  const newCategoryForm = useRef(null);
+  const newCategoryName = useRef(null);
+  const originalCategory = useRef(null);
   const [newCatName, setNewCatName] = useState('');
   const [newCatBudget, setNewCatBudget] = useState('');
   const [newCatIcon, setNewCatIcon] = useState('📁');
@@ -49,6 +54,15 @@ export function FinanzasConfigView({
   // Drag state
   const dragCat = useRef(null);
   const dragOverCat = useRef(null);
+
+  function revealNewCategory() {
+    newCategoryForm.current?.scrollIntoView({ behavior: 'instant', block: 'start' });
+    newCategoryName.current?.focus({ preventScroll: true });
+  }
+
+  useEffect(() => {
+    if (showNewCatForm) revealNewCategory();
+  }, [showNewCatForm]);
 
   // ─── Category drag & drop ─────────────────────────────────
   const handleDragStart = (catId) => { dragCat.current = catId; };
@@ -69,6 +83,10 @@ export function FinanzasConfigView({
 
   // ─── Category edit ────────────────────────────────────────
   const startEditCat = (cat) => {
+    originalCategory.current = {
+      name: cat.name, budget: cat.budget, icon: cat.icon,
+      effectType: cat.effectType === 'fixed_expense' ? 'expense' : (cat.effectType || 'expense')
+    };
     setEditingCatId(cat.id);
     setEditCatName(cat.name);
     setEditCatBudget(String(cat.budget));
@@ -78,20 +96,20 @@ export function FinanzasConfigView({
 
   const saveEditCat = () => {
     if (editCatName.trim()) {
-      onUpdateCategory(editingCatId, { 
+      const fields = {
         name: editCatName.trim(), 
         budget: parseInt(editCatBudget) || 0, 
         icon: editCatIcon,
         effectType: editCatEffect
-      });
+      };
+      const changes = Object.fromEntries(Object.entries(fields).filter(([key, value]) => value !== originalCategory.current[key]));
+      if (Object.keys(changes).length) onUpdateCategory(editingCatId, changes);
     }
     setEditingCatId(null);
   };
 
   const handleDeleteCat = (id, name) => {
-    if (window.confirm(`¿Eliminar la categoría "${name}" y todas sus subcategorías?`)) {
-      onDeleteCategory(id);
-    }
+    setPendingDelete({ id, name, category: true });
   };
 
   // ─── Subcategory edit ─────────────────────────────────────
@@ -119,9 +137,7 @@ export function FinanzasConfigView({
   };
 
   const handleDeleteSub = (id, name) => {
-    if (window.confirm(`¿Eliminar "${name}"?`)) {
-      onDeleteSubcategory(id);
-    }
+    setPendingDelete({ id, name, category: false });
   };
 
   // ─── Add subcategory ──────────────────────────────────────
@@ -253,8 +269,9 @@ export function FinanzasConfigView({
 
       {/* ─── New Category Form ───────────────────────────────── */}
       {showNewCatForm && (
-        <div style={{
+        <div ref={newCategoryForm} style={{
           margin: '1rem 1.5rem', padding: '1.25rem',
+          scrollMarginTop: '88px',
           backgroundColor: 'var(--card-bg)', borderRadius: '16px',
           border: '1px solid var(--border-color)',
           animation: 'fadeIn 0.3s ease-out',
@@ -270,7 +287,7 @@ export function FinanzasConfigView({
               }}>{ico}</button>
             ))}
           </div>
-          <input type="text" placeholder="Nombre de categoría" value={newCatName} onChange={e => setNewCatName(e.target.value)} style={inputStyle} />
+          <input ref={newCategoryName} type="text" placeholder="Nombre de categoría" value={newCatName} onChange={e => setNewCatName(e.target.value)} style={inputStyle} />
           <input type="number" placeholder="Referencia mensual" value={newCatBudget} onChange={e => setNewCatBudget(e.target.value)} style={{ ...inputStyle, marginTop: '8px' }} />
           
           <div style={{ marginTop: '12px', marginBottom: '12px' }}>
@@ -496,7 +513,10 @@ export function FinanzasConfigView({
         })}
 
         <button
-          onClick={() => setShowNewCatForm(true)}
+          onClick={() => {
+            if (showNewCatForm) revealNewCategory();
+            else setShowNewCatForm(true);
+          }}
           style={{
             width: '100%', padding: '16px',
             backgroundColor: '#22c55e', color: 'white',
@@ -512,6 +532,21 @@ export function FinanzasConfigView({
           <Plus size={20} /> Añadir Categoría
         </button>
       </div>
+      <ConfirmModal
+        isOpen={Boolean(pendingDelete)}
+        title="¿Eliminar?"
+        message={pendingDelete?.category
+          ? `La categoría «${pendingDelete.name}» y sus subcategorías dejarán de aparecer en Finanzas.`
+          : `¿Quieres eliminar la subcategoría «${pendingDelete?.name}»?`}
+        confirmText="Eliminar"
+        cancelText="Cancelar"
+        onCancel={() => setPendingDelete(null)}
+        onConfirm={() => {
+          if (pendingDelete.category) onDeleteCategory(pendingDelete.id);
+          else onDeleteSubcategory(pendingDelete.id);
+          setPendingDelete(null);
+        }}
+      />
     </div>
   );
 }
